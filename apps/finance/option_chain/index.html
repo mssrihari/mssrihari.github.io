@@ -276,7 +276,22 @@
   .log-entry .le-sev{font-size:.62rem;letter-spacing:.06em;padding:1px 6px;border-radius:3px;background:var(--long-unwinding);color:var(--amber)}
   .log-entry.gamma .le-sev{background:var(--short-buildup);color:var(--red)}
   .le-conf{color:var(--green);font-weight:600}
-  .le-time{color:var(--text-muted);font-size:.68rem;margin-top:.12rem}
+  .le-exp{color:var(--text-muted)}
+  .le-sqoff{color:var(--amber);font-weight:600}
+  .le-act{font-size:.62rem;letter-spacing:.05em;padding:1px 6px;border-radius:3px;background:var(--bg-primary);border:1px solid var(--border);color:var(--text-secondary);margin-right:.35rem;white-space:nowrap}
+  .le-head span:first-child + .le-act{margin-left:auto}
+  .le-act.go{border-color:var(--green);color:var(--green);font-weight:700}
+  .le-act.close{border-color:var(--red);color:var(--red);font-weight:700}
+  .le-act.bias{border-color:var(--amber);color:var(--amber);font-weight:700}
+  .le-act + .le-act{margin-left:0}
+  .log-entry .le-head{gap:.4rem}
+  .log-entry .le-head span:first-child{margin-right:auto}
+  .log-entry.building{border-left-style:dotted;border-left-color:var(--amber);opacity:.85}
+  .log-entry.building .le-sev{background:var(--long-unwinding);color:var(--amber)}
+  .log-entry.erosion{border-left-color:var(--cyan)}
+  .log-entry.erosion .le-sev{background:var(--bg-primary);color:var(--cyan);border:1px solid var(--cyan)}
+  @keyframes bld-pulse{0%,100%{box-shadow:inset 0 0 0 1px transparent}50%{box-shadow:inset 0 0 0 1px var(--amber)}}
+  tr.building-row td{animation:bld-pulse 1.6s ease-in-out infinite}
   .log-empty{text-align:center;color:var(--text-muted);font-size:.82rem;padding:2rem .5rem}
 
   /* ── Alert settings (inside drawer) ── */
@@ -330,6 +345,7 @@
           <select id="sim-instrument" onchange="simPickerChanged()"></select>
           <label>ATM <input id="sim-atm" type="number" step="1" placeholder="24300"></label>
           <label>Strike step <input id="sim-step" type="number" step="1" placeholder="50"></label>
+          <label title="Checked: model the strikes you did not upload around the real ones. Unchecked: run the chain on uploaded strikes only — fewer, artifact-free alerts."><input type="checkbox" id="sim-synth" checked> Synthesize missing strikes</label>
           <button class="drawer-btn" onclick="startSimulation()">▶ Run Simulation</button>
         </div>
         <div id="sim-err" class="sim-err"></div>
@@ -1073,7 +1089,7 @@ function render(rows, expiryDate) {
   const midStrike = rows[midIdx]?.strike || 0;
 
   // Track PCR drift for the Market Read signals
-  pcrHistory.push({ ts: nowTs, pcr });
+  pcrHistory.push({ ts: nowTs, pcr, atm: midStrike });
   if (pcrHistory.length > 3000) pcrHistory.shift();
 
   // Market Read narrative + squeeze radar
@@ -1124,7 +1140,7 @@ function render(rows, expiryDate) {
     // Squeeze highlight (expires ~10s after alert)
     const hlCE = activeSqueezeHl['CE:' + r.strike], hlPE = activeSqueezeHl['PE:' + r.strike];
     const hl = (hlCE && hlCE.until > nowTs) ? hlCE : (hlPE && hlPE.until > nowTs) ? hlPE : null;
-    if (hl) rowCls += ' squeeze-row' + (hl.gamma ? ' gamma' : '');
+    if (hl) rowCls += hl.building ? ' building-row' : (' squeeze-row' + (hl.gamma ? ' gamma' : ''));
 
     // Max/Min OI classes
     const ceOICls = r.ceOI > 0 && r.ceOI === maxCeOIVal ? ' max-oi' : r.ceOI > 0 && r.ceOI === minCeOIVal ? ' min-oi' : '';
@@ -1369,6 +1385,9 @@ function resetChainState() {
   // Market Read / squeeze radar state (alert log is kept — entries carry the index name)
   pcrHistory = [];
   alertCooldown = {};
+  buildingState = {};
+  buildingCooldown = {};
+  erosionCooldown = {};
   activeSqueezeHl = {};
   radarArmed = false;
   const rt = $('mr-radar-text'); if (rt) rt.textContent = 'Radar: waiting';
@@ -1698,6 +1717,10 @@ const ALERT_BAKED = {
 const ALERT_STORE_KEY = 'oc-alert-config-v1';
 let alertConfig = loadAlertConfig();
 let alertCooldown = {};      // { 'CE:25000': ts }
+let buildingState = {};      // { 'CE:25000': { bid, since, expiresAt } }
+let buildingCooldown = {};   // re-arm delay after a BUILDING expires
+let erosionCooldown = {};    // per wall strike+side
+let alertIdSeq = 0;
 let activeSqueezeHl = {};    // { 'CE:25000': { until, gamma } }
 let alertLog = [];           // newest first, cap 200
 let unreadAlerts = 0;
@@ -1751,6 +1774,7 @@ function checkSqueeze(rows, midIdx, nowTs) {
   const lo = Math.max(0, midIdx - cfg.atmRange);
   const hi = Math.min(rows.length - 1, midIdx + cfg.atmRange);
   const fired = [];
+  const priceLeg = [];   // price condition met, OI leg pending -> BUILDING candidates
 
   for (let i = lo; i <= hi; i++) {
     const r = rows[i];
@@ -1763,34 +1787,81 @@ function checkSqueeze(rows, midIdx, nowTs) {
     }
     if (!base) continue;
 
-    // CE side (up-squeeze) — confirmed when PE writers are simultaneously building
-    if (base.ceOI >= maxCeOI * 0.05 && base.ceOI > 0 && base.ceLTP > 0 && r.ceLTP >= cfg.minPremium) {
-      const dOI = (r.ceOI - base.ceOI) / base.ceOI * 100;
-      const dLTP = (r.ceLTP - base.ceLTP) / base.ceLTP * 100;
-      if (dOI <= -cfg.oiDropPct && dLTP >= cfg.ltpRisePct) {
-        const oOI = base.peOI > 0 ? (r.peOI - base.peOI) / base.peOI * 100 : 0;
-        const oP = base.peLTP > 0 ? (r.peLTP - base.peLTP) / base.peLTP * 100 : 0;
-        fired.push({ idx: i, strike: r.strike, side: 'CE', dOI, dLTP, ltp: r.ceLTP, conf: oOI >= cfg.oiDropPct && oP <= 0, oppOI: oOI });
+    const scan = (side, oi, ltp, bOi, bLtp, maxOi, oOi, oLtp, bOOi, bOLtp) => {
+      if (!(bOi >= maxOi * 0.05 && bOi > 0 && bLtp > 0 && ltp >= cfg.minPremium)) return;
+      // An active BUILDING state is judged against its FROZEN baseline — a squeeze
+      // that unfolds as price-first-then-OI never completes inside one rolling window.
+      const st = buildingState[side + ':' + r.strike];
+      if (st && st.baseOI > 0 && st.baseLtp > 0) {
+        const dOI2 = (oi - st.baseOI) / st.baseOI * 100;
+        const dLTP2 = (ltp - st.baseLtp) / st.baseLtp * 100;
+        if (dOI2 <= -cfg.oiDropPct && dLTP2 >= cfg.ltpRisePct) {
+          const c_oOI = st.baseOppOI > 0 ? (oOi - st.baseOppOI) / st.baseOppOI * 100 : 0;
+          const c_oP = st.baseOppLtp > 0 ? (oLtp - st.baseOppLtp) / st.baseOppLtp * 100 : 0;
+          fired.push({ idx: i, strike: r.strike, side, dOI: dOI2, dLTP: dLTP2, ltp, baseLtp: st.baseLtp, conf: c_oOI >= cfg.oiDropPct && c_oP <= 0, oppOI: c_oOI });
+          return;
+        }
       }
-    }
-    // PE side (down-squeeze) — confirmed when CE writers are simultaneously building
-    if (base.peOI >= maxPeOI * 0.05 && base.peOI > 0 && base.peLTP > 0 && r.peLTP >= cfg.minPremium) {
-      const dOI = (r.peOI - base.peOI) / base.peOI * 100;
-      const dLTP = (r.peLTP - base.peLTP) / base.peLTP * 100;
+      const dOI = (oi - bOi) / bOi * 100;
+      const dLTP = (ltp - bLtp) / bLtp * 100;
       if (dOI <= -cfg.oiDropPct && dLTP >= cfg.ltpRisePct) {
-        const oOI = base.ceOI > 0 ? (r.ceOI - base.ceOI) / base.ceOI * 100 : 0;
-        const oP = base.ceLTP > 0 ? (r.ceLTP - base.ceLTP) / base.ceLTP * 100 : 0;
-        fired.push({ idx: i, strike: r.strike, side: 'PE', dOI, dLTP, ltp: r.peLTP, conf: oOI >= cfg.oiDropPct && oP <= 0, oppOI: oOI });
+        // Full squeeze — confirmed when the opposite side is simultaneously writing
+        const c_oOI = bOOi > 0 ? (oOi - bOOi) / bOOi * 100 : 0;
+        const c_oP = bOLtp > 0 ? (oLtp - bOLtp) / bOLtp * 100 : 0;
+        fired.push({ idx: i, strike: r.strike, side, dOI, dLTP, ltp, baseLtp: bLtp, conf: c_oOI >= cfg.oiDropPct && c_oP <= 0, oppOI: c_oOI });
+      } else if (dLTP >= cfg.ltpRisePct && dOI > -cfg.oiDropPct && dOI <= 1) {
+        // Price leg complete, OI flat-to-slightly-down: pre-squeeze candidate
+        priceLeg.push({ idx: i, strike: r.strike, side, dOI, dLTP, ltp, baseLtp: bLtp, baseOI: bOi, baseOppOI: bOOi, baseOppLtp: bOLtp });
       }
+    };
+    scan('CE', r.ceOI, r.ceLTP, base.ceOI, base.ceLTP, maxCeOI, r.peOI, r.peLTP, base.peOI, base.peLTP);
+    scan('PE', r.peOI, r.peLTP, base.peOI, base.peLTP, maxPeOI, r.ceOI, r.ceLTP, base.ceOI, base.ceLTP);
+  }
+
+  // ── BUILDING lifecycle ──
+  // Expire stale states
+  for (const key in buildingState) {
+    if (buildingState[key].expiresAt <= nowTs) {
+      const st = buildingState[key];
+      const entry = alertLog.find(e => e.type === 'building' && e.bid === st.bid);
+      if (entry) entry.status = 'expired';
+      buildingCooldown[key] = nowTs;
+      delete buildingState[key];
     }
   }
-  if (!fired.length) return;
+  // New BUILDING states: require >=2 same-side strikes passing the price leg together (kills one-strike noise)
+  for (const side of ['CE', 'PE']) {
+    const s = priceLeg.filter(p => p.side === side);
+    if (s.length < 2) continue;
+    for (const p of s) {
+      const key = p.side + ':' + p.strike;
+      if (buildingState[key]) { buildingState[key].expiresAt = nowTs + 2 * windowMs; continue; } // extend while condition holds
+      if (alertCooldown[key] && nowTs - alertCooldown[key] < cfg.cooldownMin * 60000) continue;
+      if (buildingCooldown[key] && nowTs - buildingCooldown[key] < cfg.cooldownMin * 60000) continue;
+      const bid = ++alertIdSeq;
+      buildingState[key] = { bid, since: nowTs, expiresAt: nowTs + 2 * windowMs,
+        baseLtp: p.baseLtp, baseOI: p.baseOI, baseOppOI: p.baseOppOI, baseOppLtp: p.baseOppLtp };
+      emitBuilding(p, bid, nowTs);
+    }
+  }
+  // Squeeze fires clear/upgrade their BUILDING state
+  for (const f of fired) {
+    const key = f.side + ':' + f.strike;
+    if (buildingState[key]) {
+      const entry = alertLog.find(e => e.type === 'building' && e.bid === buildingState[key].bid);
+      if (entry) entry.status = 'upgraded';
+      delete buildingState[key];
+      f.wasBuilding = true;
+    }
+  }
 
-  // Adjacency → GAMMA severity: 2+ consecutive strikes on the same side
+  // Adjacency -> GAMMA severity + breadth per side
+  const breadth = { CE: fired.filter(f => f.side === 'CE').length, PE: fired.filter(f => f.side === 'PE').length };
   for (const side of ['CE', 'PE']) {
     const s = fired.filter(f => f.side === side).sort((a, b) => a.idx - b.idx);
     for (let k = 0; k < s.length; k++) {
       s[k].gamma = (k > 0 && s[k].idx - s[k - 1].idx === 1) || (k < s.length - 1 && s[k + 1].idx - s[k].idx === 1);
+      s[k].breadth = breadth[side];
     }
   }
 
@@ -1803,6 +1874,102 @@ function checkSqueeze(rows, midIdx, nowTs) {
     emit.push(f);
   }
   if (emit.length) emitAlertBatch(emit, nowTs);
+
+  // ── Wall erosion (pre-break warning) ──
+  checkWallErosion(rows, midIdx, nowTs, cfg, windowMs);
+}
+
+// IST clock helpers for the square-off flag
+function istHM(ts) {
+  try { return new Date(ts).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false }).slice(0, 5); }
+  catch (e) { return new Date(ts).toTimeString().slice(0, 5); }
+}
+function isSquareOffTime(ts) { return istHM(ts) >= '15:15'; }
+
+// Action tag from side, severity, confirmation, origin, clock.
+// PE alerts = down-move (SHORT bias), CE alerts = up-move (LONG bias).
+// GO is reserved for direct fires (both legs inside one fresh window).
+// Upgrades from BUILDING read BIAS only — by upgrade time the premium already
+// ran the episode, and in a sideways market that OI drop often marks the peak.
+// Unconfirmed alerts read WATCH plus the side's bias.
+function alertAction(f, ts) {
+  const goTag = f.side === 'PE' ? 'GO SHORT' : 'GO LONG';
+  const biasTag = f.side === 'PE' ? 'SHORT BIAS' : 'LONG BIAS';
+  let a;
+  if (f.conf) a = f.wasBuilding ? biasTag : (f.gamma ? goTag : goTag + ' · SMALL');
+  else a = 'WATCH + ' + biasTag;
+  return { a, sqOff: isSquareOffTime(ts) };
+}
+
+function emitBuilding(p, bid, nowTs) {
+  const ch = alertConfig.channels;
+  const name = INSTRUMENTS[CONFIG.instrument].name;
+  const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  alertLog.unshift({ type: 'building', bid, status: 'building', time: timeStr, instrument: name,
+    strike: p.strike, side: p.side, dOI: p.dOI, dLTP: p.dLTP, ltp: p.ltp, baseLtp: p.baseLtp });
+  if (alertLog.length > 200) alertLog.pop();
+  unreadAlerts++;
+  updateAlertBadge();
+  renderAlertLog();
+  // Silent by design: row highlight only, no toast / sound / notification
+  if (ch.highlight) activeSqueezeHl[p.side + ':' + p.strike] = { until: nowTs + (SIM.active ? 2 * simStepMs() : 10000), building: true };
+}
+
+function checkWallErosion(rows, midIdx, nowTs, cfg, windowMs) {
+  const atm = rows[midIdx]?.strike || 0;
+  const step = rows.length > 1 ? Math.abs(rows[1].strike - rows[0].strike) : 50;
+  // previous ATM ~one window ago from pcrHistory
+  let prevAtm = null;
+  for (let j = pcrHistory.length - 1; j >= 0; j--) {
+    if (nowTs - pcrHistory[j].ts >= windowMs) { prevAtm = pcrHistory[j].atm; break; }
+  }
+  if (prevAtm == null) return;
+  const sides = [
+    { side: 'CE', wall: rows.reduce((b, r) => r.ceOI > b.ceOI ? r : b, rows[0]), above: true },
+    { side: 'PE', wall: rows.reduce((b, r) => r.peOI > b.peOI ? r : b, rows[0]), above: false }
+  ];
+  for (const w of sides) {
+    const K = w.wall.strike;
+    // wall must be on its own side of spot, within 3 strikes, and spot approaching it
+    const dist = w.above ? K - atm : atm - K;
+    const prevDist = w.above ? K - prevAtm : prevAtm - K;
+    if (dist < 0 || dist > 3 * step || dist >= prevDist) continue;
+    const hist = oiHistory[K];
+    if (!hist || hist.length < 2) continue;
+    let base = null;
+    for (let j = hist.length - 1; j >= 0; j--) { if (nowTs - hist[j].ts >= windowMs) { base = hist[j]; break; } }
+    if (!base) continue;
+    const bOi = w.side === 'CE' ? base.ceOI : base.peOI;
+    const oi = w.side === 'CE' ? w.wall.ceOI : w.wall.peOI;
+    if (bOi <= 0) continue;
+    const dOI = (oi - bOi) / bOi * 100;
+    if (dOI > -cfg.oiDropPct) continue;
+    const key = 'ERO:' + w.side + ':' + K;
+    if (erosionCooldown[key] && nowTs - erosionCooldown[key] < 2 * cfg.cooldownMin * 60000) continue;
+    erosionCooldown[key] = nowTs;
+    emitErosion(w.side, K, dOI, Math.round(dist / step), nowTs);
+  }
+}
+
+function emitErosion(side, strike, dOI, distStrikes, nowTs) {
+  const ch = alertConfig.channels;
+  const name = INSTRUMENTS[CONFIG.instrument].name;
+  const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  alertLog.unshift({ type: 'erosion', time: timeStr, instrument: name, strike, side, dOI, distStrikes });
+  if (alertLog.length > 200) alertLog.pop();
+  unreadAlerts++;
+  updateAlertBadge();
+  renderAlertLog();
+  if (ch.muted) return;
+  if (ch.toast) {
+    const t = $('alert-toast');
+    $('alert-toast-title').textContent = '🧱 Wall eroding — pre-break warning';
+    $('alert-toast-body').textContent = `${side} wall ${strike.toLocaleString('en-IN')} losing OI (${dOI.toFixed(1)}%) as spot approaches — ${distStrikes} strike${distStrikes === 1 ? '' : 's'} away · ${name}`;
+    t.classList.remove('gamma');
+    t.classList.add('show');
+    clearTimeout(t._hideTimer);
+    t._hideTimer = setTimeout(() => t.classList.remove('show'), 6000);
+  }
 }
 
 function emitAlertBatch(batch, nowTs) {
@@ -1812,8 +1979,11 @@ function emitAlertBatch(batch, nowTs) {
   const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
   for (const f of batch) {
+    const act = alertAction(f, nowTs);
     // Log (always, regardless of mute)
-    alertLog.unshift({ time: timeStr, instrument: name, strike: f.strike, side: f.side, dOI: f.dOI, dLTP: f.dLTP, ltp: f.ltp, gamma: !!f.gamma, conf: !!f.conf, oppOI: f.oppOI || 0 });
+    alertLog.unshift({ type: 'squeeze', time: timeStr, instrument: name, strike: f.strike, side: f.side,
+      dOI: f.dOI, dLTP: f.dLTP, ltp: f.ltp, baseLtp: f.baseLtp, gamma: !!f.gamma, conf: !!f.conf,
+      oppOI: f.oppOI || 0, action: act.a, sqOff: act.sqOff, wasBuilding: !!f.wasBuilding });
     if (alertLog.length > 200) alertLog.pop();
     // Row highlight
     if (ch.highlight) activeSqueezeHl[f.side + ':' + f.strike] = { until: nowTs + (SIM.active ? 2 * simStepMs() : 10000), gamma: !!f.gamma };
@@ -1825,13 +1995,14 @@ function emitAlertBatch(batch, nowTs) {
   if (ch.muted) return;
 
   const anyConf = batch.some(f => f.conf);
+  const topAct = alertAction(batch.reduce((b, f) => (f.breadth || 1) > (b.breadth || 1) ? f : b, batch[0]), nowTs);
   // Toast (one per batch)
   if (ch.toast) {
     const t = $('alert-toast');
     $('alert-toast-title').textContent = (anyGamma ? '⚡ GAMMA — clustered short covering' : 'Short covering detected')
-      + (anyConf ? ' · ✓ opposite-side writing' : '');
+      + ' · ' + topAct.a + (anyConf ? ' · CONFIRMED' : '') + (topAct.sqOff ? ' · sq-off risk' : '');
     $('alert-toast-body').textContent = batch.map(f =>
-      `${f.side} ${f.strike.toLocaleString('en-IN')} @ ₹${f.ltp.toFixed(2)} (OI ${f.dOI.toFixed(1)}%, LTP +${f.dLTP.toFixed(0)}%${f.conf ? ' ✓' : ''})`).join(' · ') + ` — ${name}`;
+      `${f.side} ${f.strike.toLocaleString('en-IN')} ₹${f.baseLtp.toFixed(1)} → ₹${f.ltp.toFixed(1)} (+${f.dLTP.toFixed(0)}%)${f.conf ? ' CONFIRMED' : ''}`).join(' · ') + ` — ${name}`;
     t.classList.toggle('gamma', anyGamma);
     t.classList.add('show');
     clearTimeout(t._hideTimer);
@@ -1842,8 +2013,8 @@ function emitAlertBatch(batch, nowTs) {
   // Browser notification
   if (ch.notify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
     try {
-      new Notification(`${name}: ${anyGamma ? 'GAMMA squeeze' : 'short covering'}`, {
-        body: batch.map(f => `${f.side} ${f.strike} @ ₹${f.ltp.toFixed(2)} · OI ${f.dOI.toFixed(1)}% · LTP +${f.dLTP.toFixed(0)}%`).join('\n')
+      new Notification(`${name}: ${anyGamma ? 'GAMMA squeeze' : 'short covering'} · ${topAct.a}`, {
+        body: batch.map(f => `${f.side} ${f.strike} ₹${f.baseLtp.toFixed(1)} → ₹${f.ltp.toFixed(1)} (+${f.dLTP.toFixed(0)}%) · OI ${f.dOI.toFixed(1)}%${f.conf ? ' · CONFIRMED' : ''}`).join('\n')
       });
     } catch (e) {}
   }
@@ -1877,12 +2048,27 @@ function updateAlertBadge() {
 function renderAlertLog() {
   const wrap = $('alert-log');
   if (!alertLog.length) { wrap.innerHTML = '<div class="log-empty" id="log-empty">No alerts yet. The radar arms once the rolling window fills after launch.</div>'; return; }
-  wrap.innerHTML = alertLog.map(e => `
-    <div class="log-entry${e.gamma ? ' gamma' : ''}">
-      <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')} @ ₹${(e.ltp != null ? e.ltp : 0).toFixed(2)}</span><span class="le-sev">${e.gamma ? 'GAMMA' : 'COVER'}</span></div>
-      <div>${e.time} · OI ${e.dOI.toFixed(1)}% · LTP +${e.dLTP.toFixed(0)}%</div>${e.conf ? `
-      <div><span class="le-conf">✓ ${e.side === 'CE' ? 'PE' : 'CE'} writing +${(e.oppOI || 0).toFixed(1)}%</span></div>` : ''}
-    </div>`).join('');
+  wrap.innerHTML = alertLog.map(e => {
+    if (e.type === 'building') {
+      const st = e.status === 'upgraded' ? '<span class="le-conf">→ UPGRADED</span>'
+               : e.status === 'expired' ? '<span class="le-exp">→ EXPIRED</span>' : '';
+      return `<div class="log-entry building">
+        <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span><span class="le-act bias">${e.side === 'PE' ? 'SHORT BIAS' : 'LONG BIAS'}</span><span class="le-sev">⚠ BUILDING</span></div>
+        <div>${e.time} · ₹${e.baseLtp.toFixed(1)} → ₹${e.ltp.toFixed(1)} (+${e.dLTP.toFixed(0)}%) · OI ${e.dOI.toFixed(1)}% ${st}</div>
+      </div>`;
+    }
+    if (e.type === 'erosion') {
+      return `<div class="log-entry erosion">
+        <div class="le-head"><span>${e.instrument} ${e.side} wall ${e.strike.toLocaleString('en-IN')}</span><span class="le-sev">🧱 EROSION</span></div>
+        <div>${e.time} · wall OI ${e.dOI.toFixed(1)}% · spot ${e.distStrikes} strike${e.distStrikes === 1 ? '' : 's'} away</div>
+      </div>`;
+    }
+    return `<div class="log-entry${e.gamma ? ' gamma' : ''}">
+      <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span>${(e.action || '').split(' + ').filter(Boolean).map(p => `<span class="le-act${p.startsWith('CLOSE') ? ' close' : p.startsWith('GO') ? ' go' : p.includes('BIAS') ? ' bias' : ''}">${p}</span>`).join('')}<span class="le-sev">${e.gamma ? 'GAMMA' : 'COVER'}</span></div>
+      <div>${e.time} · ₹${(e.baseLtp != null ? e.baseLtp : 0).toFixed(1)} → ₹${(e.ltp != null ? e.ltp : 0).toFixed(1)} (+${e.dLTP.toFixed(0)}%) · OI ${e.dOI.toFixed(1)}%${e.sqOff ? ' · <span class="le-sqoff">sq-off</span>' : ''}${e.wasBuilding ? ' · <span class="le-conf">▲ from building</span>' : ''}</div>${e.conf ? `
+      <div><span class="le-conf">CONFIRMED — ${e.side === 'CE' ? 'PE' : 'CE'} writing +${(e.oppOI || 0).toFixed(1)}%</span></div>` : ''}
+    </div>`;
+  }).join('');
 }
 function toggleAlertDrawer() {
   const d = $('alert-drawer');
@@ -1990,12 +2176,12 @@ function showAlertToastMsg(msg) {
 // ══════════════════════════════════
 //  SIMULATION MODE — upload an OptionsOIBreakup CSV (ATM-strike snapshots)
 // ══════════════════════════════════
-let SIM_SESSIONS = {};   // { NIFTY: [[t, ceOI, ceLTP, ceVol, peOI, peLTP, peVol], ...] }
-let SIM_META = {};       // { NIFTY: { atm, step, round, stepMs, baseTs, expiryDate, label, file, steps } }
-const SIM_DEPTH = 10;    // synthesized strikes each side of the real ATM
+let SIM_SESSIONS = {};   // { NIFTY: { strikes: { 24300: rows[] }, files: { 24300: name } } }
+let SIM_META = {};       // { NIFTY: { atm, step, round, stepMs, baseTs, expiryDate, label } }
+const SIM_DEPTH = 10;    // chain strikes each side of ATM
 const SIM_DEFAULT_STEP = { NIFTY: 50, BANKNIFTY: 100, SENSEX: 100 };
 
-const SIM = { active: false, idx: 2, playing: false, timer: null, stepsPerSec: 1, vTime: 0, inject: {} };
+const SIM = { active: false, idx: 2, playing: false, timer: null, stepsPerSec: 1, vTime: 0, inject: {}, run: null };
 
 const simStepMs = () => (SIM_META[CONFIG.instrument] && SIM_META[CONFIG.instrument].stepMs) || 180000;
 const simEpoch = i => ((SIM_META[CONFIG.instrument] && SIM_META[CONFIG.instrument].baseTs) || 0) + i * simStepMs();
@@ -2049,19 +2235,17 @@ function simParseCSVText(text) {
   return rows;
 }
 
-// Pull instrument / ATM / expiry / session date out of filenames like
+// Pull instrument / strike / expiry / session date out of filenames like
 // NIFTY_24300CE_24300PE_07JUL26_3min_3_7_2026_OptionsOIBreakup.csv
 function simMetaFromFilename(fn, rows) {
   const up = fn.toUpperCase();
   const inst = up.includes('BANKNIFTY') ? 'BANKNIFTY' : up.includes('SENSEX') ? 'SENSEX' : 'NIFTY';
-  const mAtm = up.match(/[_-](\d{4,6})(?:CE|PE)/);
+  const mStrike = up.match(/[_-](\d{4,6})(?:CE|PE)/);
   const mExp = up.match(/[_-](\d{2})([A-Z]{3})(\d{2})[_-]/);
   const mDate = up.match(/[_-](\d{1,2})[_-](\d{1,2})[_-](\d{4})/);
   const MON = { JAN:0, FEB:1, MAR:2, APR:3, MAY:4, JUN:5, JUL:6, AUG:7, SEP:8, OCT:9, NOV:10, DEC:11 };
-  // sampling interval from the Time column itself (more reliable than the filename)
   const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
   const stepMs = rows.length > 1 ? Math.max(1, mins(rows[1][0]) - mins(rows[0][0])) * 60000 : 180000;
-  // session base timestamp (IST) from filename date + first snapshot time
   let baseTs;
   if (mDate) {
     const d = mDate[1], mo = mDate[2], y = mDate[3];
@@ -2076,7 +2260,7 @@ function simMetaFromFilename(fn, rows) {
     label = mExp[1] + ' ' + mExp[2][0] + mExp[2].slice(1).toLowerCase() + ' ' + mExp[3];
   }
   const step = SIM_DEFAULT_STEP[inst] || 50;
-  return { inst, atm: mAtm ? +mAtm[1] : 0, step, round: step * 10, stepMs, baseTs, expiryDate, label, file: fn, steps: rows.length };
+  return { inst, strike: mStrike ? +mStrike[1] : 0, step, round: step * 10, stepMs, baseTs, expiryDate, label, file: fn };
 }
 
 function handleSimFiles(files) {
@@ -2087,10 +2271,20 @@ function handleSimFiles(files) {
     reader.onload = () => {
       try {
         const rows = simParseCSVText(reader.result);
-        const meta = simMetaFromFilename(file.name, rows);
-        SIM_SESSIONS[meta.inst] = rows;
-        SIM_META[meta.inst] = meta;
-        simUpdatePicker(meta.inst);
+        const fm = simMetaFromFilename(file.name, rows);
+        if (!fm.strike) throw new Error('filename must contain the strike, e.g. _24300CE_ — rename the export');
+        const M = SIM_META[fm.inst];
+        if (M && M.stepMs !== fm.stepMs) throw new Error('interval mismatch: existing ' + fm.inst + ' files are ' + (M.stepMs / 60000) + 'min, this one is ' + (fm.stepMs / 60000) + 'min');
+        const S = SIM_SESSIONS[fm.inst] = SIM_SESSIONS[fm.inst] || { strikes: {}, files: {} };
+        S.strikes[fm.strike] = rows;
+        S.files[fm.strike] = file.name;
+        if (!M) {
+          SIM_META[fm.inst] = { atm: 0, step: fm.step, round: fm.round, stepMs: fm.stepMs, baseTs: fm.baseTs, expiryDate: fm.expiryDate, label: fm.label };
+        }
+        // default ATM = median of uploaded strikes (user can override before Run)
+        const ks = Object.keys(S.strikes).map(Number).sort((a, b) => a - b);
+        SIM_META[fm.inst].atm = ks[Math.floor(ks.length / 2)];
+        simUpdatePicker(fm.inst);
       } catch (e) {
         errEl.textContent = file.name + ': ' + e.message;
         console.error('[OC] sim CSV parse error:', file.name, e);
@@ -2105,7 +2299,9 @@ function simUpdatePicker(selectInst) {
   const sel = $('sim-instrument');
   sel.innerHTML = Object.keys(SIM_META).map(k => {
     const m = SIM_META[k];
-    return '<option value="' + k + '">' + k + ' · ' + m.steps + ' steps · ' + (m.stepMs / 60000) + 'min · exp ' + m.label + '</option>';
+    const ks = Object.keys(SIM_SESSIONS[k].strikes).map(Number).sort((a, b) => a - b);
+    const steps = SIM_SESSIONS[k].strikes[ks[Math.floor(ks.length / 2)]].length;
+    return '<option value="' + k + '">' + k + ' · ' + ks.length + ' strike' + (ks.length > 1 ? 's' : '') + ' [' + ks.join(', ') + '] · ' + steps + ' steps · ' + (m.stepMs / 60000) + 'min · exp ' + m.label + '</option>';
   }).join('');
   if (selectInst) sel.value = selectInst;
   $('sim-loaded').style.display = '';
@@ -2119,54 +2315,60 @@ function simPickerChanged() {
   $('sim-step').value = m.step || '';
 }
 
-// Synthesize one full-chain row set for step i.
-// The ATM strike carries the REAL recorded values; neighbors are derived:
-// prices via parity-implied spot + Gaussian time-value decay, OI via a
-// distance profile whose dynamics are coupled (damped) to the real ATM change.
+// ── Multi-strike run assembly ──
+// The anchor strike (uploaded strike nearest to the chosen ATM) supplies the master
+// timeline. Every other uploaded strike is aligned to it by snapshot time, carrying
+// the last known row forward through gaps. Strikes without a file are synthesized.
+function alignToMaster(rows, master) {
+  const by = new Map(rows.map(r => [r[0], r]));
+  const out = []; let last = rows[0];
+  for (const m of master) { const r = by.get(m[0]); if (r) last = r; out.push(last); }
+  return out;
+}
+
+function buildSimRun(inst) {
+  const S = SIM_SESSIONS[inst], meta = SIM_META[inst];
+  const ks = Object.keys(S.strikes).map(Number).sort((a, b) => a - b);
+  const anchorK = ks.reduce((b, k) => Math.abs(k - meta.atm) <= Math.abs(b - meta.atm) ? k : b, ks[0]);
+  const master = S.strikes[anchorK];
+  const aligned = {};
+  for (const K of ks) aligned[K] = (K === anchorK) ? master : alignToMaster(S.strikes[K], master);
+  SIM.run = { inst, anchorK, master, aligned, realStrikes: ks };
+}
+
+// Build one full-chain row set for step i.
+// Uploaded strikes carry their REAL recorded values; the rest are synthesized:
+// prices via parity-implied spot + Gaussian time-value decay evolving 1:1 with the
+// anchor's premium ratio, OI via a distance profile whose dynamics follow the
+// anchor's OI ratio with power-law damping.
 function simRows(i) {
   const meta = SIM_META[CONFIG.instrument];
-  const sess = SIM_SESSIONS[CONFIG.instrument];
-  const cur = sess[i], base0 = sess[0];
-  // Static step-0 shape: prices from parity spot + Gaussian time-value decay,
-  // OI from a distance profile with round-strike bumps.
-  const S0 = meta.atm + (base0[2] - base0[5]);
-  const tvCE0 = Math.max(0.5, base0[2] - Math.max(0, S0 - meta.atm));
-  const tvPE0 = Math.max(0.5, base0[5] - Math.max(0, meta.atm - S0));
+  const run = SIM.run;
+  const master = run.master, d = master[i], base0 = master[0];
+  const S0 = run.anchorK + (base0[2] - base0[5]);          // parity-implied spot at session start
+  const tvCE0 = Math.max(0.5, base0[2] - Math.max(0, S0 - run.anchorK));
+  const tvPE0 = Math.max(0.5, base0[5] - Math.max(0, run.anchorK - S0));
   const sigma = Math.max((tvCE0 + tvPE0) * 3, meta.step * 4);
-  const shape = k => {
-    const K = meta.atm + k * meta.step;
+  const synth = (dd, step, K) => {
     const g = Math.exp(-Math.pow(K - S0, 2) / (2 * sigma * sigma));
-    return {
-      p0ce: Math.max(0.05, Math.max(0, S0 - K) + tvCE0 * g),
-      p0pe: Math.max(0.05, Math.max(0, K - S0) + tvPE0 * g),
-      prof: Math.pow(0.86, Math.abs(k)) * (K % meta.round === 0 ? 1.35 : 1)
-    };
-  };
-  // Neighbors evolve MULTIPLICATIVELY with the real ATM series:
-  // LTP follows ATM's ratio 1:1 (a covering episode's premium spike propagates),
-  // OI follows it damped by distance, so far strikes stay quiet.
-  const cell = (d, step, k) => {
-    const K = meta.atm + k * meta.step;
-    const sh = shape(k);
-    const cpl = Math.max(0.1, 1 - 0.3 * Math.abs(k));
+    const kk = Math.abs(K - run.anchorK) / meta.step;
+    const prof = Math.pow(0.86, kk) * (K % meta.round === 0 ? 1.35 : 1);
+    const cpl = Math.max(0.1, 1 - 0.3 * kk);
     const noise = 1 + 0.006 * Math.sin(step / 15 + K * 0.7);
     return {
-      ceLTP: k === 0 ? d[2] : Math.max(0.05, sh.p0ce * (d[2] / base0[2])),
-      peLTP: k === 0 ? d[5] : Math.max(0.05, sh.p0pe * (d[5] / base0[5])),
-      ceOI:  k === 0 ? d[1] : Math.max(0, Math.round(base0[1] * sh.prof * Math.pow(d[1] / base0[1], cpl) * noise)),
-      peOI:  k === 0 ? d[4] : Math.max(0, Math.round(base0[4] * sh.prof * Math.pow(d[4] / base0[4], cpl) * noise)),
-      ceVol: Math.round(d[3] * sh.prof), peVol: Math.round(d[6] * sh.prof)
+      ceLTP: Math.max(0.05, (Math.max(0, S0 - K) + tvCE0 * g) * (dd[2] / base0[2])),
+      peLTP: Math.max(0.05, (Math.max(0, K - S0) + tvPE0 * g) * (dd[5] / base0[5])),
+      ceOI: Math.max(0, Math.round(base0[1] * prof * Math.pow(dd[1] / base0[1], cpl) * noise)),
+      peOI: Math.max(0, Math.round(base0[4] * prof * Math.pow(dd[4] / base0[4], cpl) * noise)),
+      ceVol: Math.round(dd[3] * prof), peVol: Math.round(dd[6] * prof)
     };
   };
-  const rows = [];
-  for (let k = -SIM_DEPTH; k <= SIM_DEPTH; k++) {
-    const strike = meta.atm + k * meta.step;
-    const c = cell(cur, i, k), c0 = cell(base0, 0, k);
-    // Injection overlay (cumulative multipliers, applied after synthesis)
+  const makeRow = (strike, c, c0) => {
+    // Injection overlay (cumulative multipliers, applied after real/synth resolution)
     const injC = SIM.inject['CE:' + strike], injP = SIM.inject['PE:' + strike];
     if (injC) { c.ceOI = Math.round(c.ceOI * injC.oiMul); c.ceLTP = c.ceLTP * injC.pMul; }
     if (injP) { c.peOI = Math.round(c.peOI * injP.oiMul); c.peLTP = c.peLTP * injP.pMul; }
-    rows.push({
+    return {
       strike,
       ceOI: c.ceOI, ceLTP: +c.ceLTP.toFixed(2), ceVol: c.ceVol, cePrevOI: c0.ceOI,
       ceOIChg: c.ceOI - c0.ceOI, ceOIChgP: c0.ceOI ? (c.ceOI / c0.ceOI - 1) * 100 : 0,
@@ -2174,7 +2376,34 @@ function simRows(i) {
       peOI: c.peOI, peLTP: +c.peLTP.toFixed(2), peVol: c.peVol, pePrevOI: c0.peOI,
       peOIChg: c.peOI - c0.peOI, peOIChgP: c0.peOI ? (c.peOI / c0.peOI - 1) * 100 : 0,
       peLTPChg: +(c.peLTP - c0.peLTP).toFixed(2), peLTPChgP: c0.peLTP ? (c.peLTP / c0.peLTP - 1) * 100 : 0
-    });
+    };
+  };
+  const realCells = strike => {
+    const real = run.aligned[strike];
+    const rr = real[i], r0 = real[0];
+    return [{ ceOI: rr[1], ceLTP: rr[2], ceVol: rr[3], peOI: rr[4], peLTP: rr[5], peVol: rr[6] },
+            { ceOI: r0[1], ceLTP: r0[2], peOI: r0[4], peLTP: r0[5] }];
+  };
+  const rows = [];
+  if (SIM.realOnly) {
+    // Uploaded strikes only — every row is real recorded data, no synthesis at all
+    for (const strike of run.realStrikes) {
+      const [c, c0] = realCells(strike);
+      rows.push(makeRow(strike, c, c0));
+    }
+    return rows;
+  }
+  for (let k = -SIM_DEPTH; k <= SIM_DEPTH; k++) {
+    const strike = meta.atm + k * meta.step;
+    let c, c0;
+    if (run.aligned[strike]) {
+      [c, c0] = realCells(strike);
+    } else {
+      c = synth(d, i, strike);
+      const s0 = synth(base0, 0, strike);
+      c0 = { ceOI: s0.ceOI, ceLTP: s0.ceLTP, peOI: s0.peOI, peLTP: s0.peLTP };
+    }
+    rows.push(makeRow(strike, c, c0));
   }
   return rows;
 }
@@ -2183,7 +2412,7 @@ function simRenderStep() {
   SIM.vTime = simEpoch(SIM.idx);
   const meta = SIM_META[CONFIG.instrument];
   render(simRows(SIM.idx), meta.expiryDate || new Date(meta.baseTs + 7 * 86400000));
-  const t = SIM_SESSIONS[CONFIG.instrument][SIM.idx][0];
+  const t = SIM.run.master[SIM.idx][0];
   $('sim-time').textContent = t;
   $('sim-scrub').value = SIM.idx;
   $('status-text').textContent = 'Simulation · ' + t;
@@ -2191,8 +2420,8 @@ function simRenderStep() {
 }
 
 function simTick() {
-  const len = SIM_SESSIONS[CONFIG.instrument].length;
-  if (SIM.idx >= len - 1) { simPause(); $('status-text').textContent = 'Simulation complete (15:30)'; return; }
+  const len = SIM.run.master.length;
+  if (SIM.idx >= len - 1) { simPause(); $('status-text').textContent = 'Simulation complete (' + SIM.run.master[len - 1][0] + ')'; return; }
   SIM.idx++;
   // advance active injections one step
   for (const k in SIM.inject) {
@@ -2223,8 +2452,7 @@ function simSetSpeed() {
 // Scrub: silently rebuild history 0..idx-1 (no renders -> no spurious alerts), then render idx
 function seekSim(idx) {
   simPause();
-  const sess = SIM_SESSIONS[CONFIG.instrument];
-  idx = Math.max(2, Math.min(sess.length - 1, idx));
+  idx = Math.max(2, Math.min(SIM.run.master.length - 1, idx));
   SIM.inject = {};
   resetChainState();
   for (let j = 0; j < idx; j++) {
@@ -2246,9 +2474,18 @@ function seekSim(idx) {
 // Inject short covering: ATM strike (single) or ATM + adjacent (gamma cluster)
 function simInject(side, gamma) {
   const meta = SIM_META[CONFIG.instrument];
-  const strikes = gamma
-    ? [meta.atm, meta.atm + (side === 'CE' ? meta.step : -meta.step)]
-    : [meta.atm];
+  let strikes;
+  if (SIM.realOnly && SIM.run) {
+    const ks = SIM.run.realStrikes;
+    const k0 = ks.reduce((b, k) => Math.abs(k - meta.atm) < Math.abs(b - meta.atm) ? k : b, ks[0]);
+    const i0 = ks.indexOf(k0);
+    const nbr = ks[i0 + (side === 'CE' ? 1 : -1)] ?? ks[i0 + (side === 'CE' ? -1 : 1)];
+    strikes = gamma && nbr != null ? [k0, nbr] : [k0];
+  } else {
+    strikes = gamma
+      ? [meta.atm, meta.atm + (side === 'CE' ? meta.step : -meta.step)]
+      : [meta.atm];
+  }
   for (const K of strikes) SIM.inject[side + ':' + K] = { oiMul: 1, pMul: 1, left: 4 };
   showAlertToastMsg(`Injecting ${gamma ? 'GAMMA cluster' : 'covering'} on ${side} ${strikes.join('/')} over next 4 steps`);
   if (!SIM.playing) simPlay();
@@ -2273,12 +2510,12 @@ function startSimulation() {
   CONFIG.strikeCount = SIM_DEPTH * 2;
   SIM.active = true;
   SIM.inject = {};
+  SIM.realOnly = !$('sim-synth').checked;
   $('config-overlay').classList.add('hidden');
   $('dashboard').style.display = 'block';
   $('broker-badge').textContent = 'SIM';
   $('sim-bar').classList.add('active');
   $('topbar-instrument').value = inst;
-  $('topbar-strikes').value = String(CONFIG.strikeCount);
   simLoadInstrument(inst);
 }
 
@@ -2286,7 +2523,10 @@ function simLoadInstrument(inst) {
   const meta = SIM_META[inst];
   updateInstrumentBranding();
   $('topbar-expiry').innerHTML = `<option>${meta.label} (sim)</option>`;
-  $('sim-scrub').max = SIM_SESSIONS[inst].length - 1;
+  buildSimRun(inst);
+  CONFIG.strikeCount = SIM.realOnly ? SIM.run.realStrikes.length : SIM_DEPTH * 2;
+  $('topbar-strikes').value = String(SIM_DEPTH * 2);
+  $('sim-scrub').max = SIM.run.master.length - 1;
   seekSim(2);   // window pre-filled -> radar armed from the first frame
   simPlay();
 }
@@ -2295,6 +2535,7 @@ function exitSimulation() {
   simPause();
   SIM.active = false;
   SIM.inject = {};
+  SIM.run = null;
   $('sim-bar').classList.remove('active');
   resetChainState();
   $('dashboard').style.display = 'none';
