@@ -288,6 +288,12 @@
   .log-entry .le-head span:first-child{margin-right:auto}
   .log-entry.building{border-left-style:dotted;border-left-color:var(--amber);opacity:.85}
   .log-entry.building .le-sev{background:var(--long-unwinding);color:var(--amber)}
+  .log-entry.ohl{border-left-color:var(--cyan);border-left-style:dashed}
+  .log-entry.ohl .le-sev{background:var(--bg-primary);color:var(--cyan);border:1px solid var(--cyan)}
+  .log-entry.brk.up{border-left-color:var(--green)}
+  .log-entry.brk.up .le-sev{background:var(--green-dim);color:var(--green)}
+  .log-entry.brk.down{border-left-color:var(--red)}
+  .log-entry.brk.down .le-sev{background:var(--red-dim);color:var(--red)}
   .log-entry.erosion{border-left-color:var(--cyan)}
   .log-entry.erosion .le-sev{background:var(--bg-primary);color:var(--cyan);border:1px solid var(--cyan)}
   @keyframes bld-pulse{0%,100%{box-shadow:inset 0 0 0 1px transparent}50%{box-shadow:inset 0 0 0 1px var(--amber)}}
@@ -309,6 +315,121 @@
   .as-channels{display:flex;gap:.9rem;flex-wrap:wrap;margin-top:.7rem;padding-top:.6rem;border-top:1px solid var(--border)}
   .as-channels label{display:inline-flex;align-items:center;gap:.3rem;font-size:.75rem;color:var(--text-secondary);cursor:pointer}
   .as-hint{font-size:.68rem;color:var(--text-muted);margin-top:.5rem;line-height:1.4}
+
+  /* ══ Alert timeline dock ══ */
+  /* Sits along the bottom, full width — lanes are horizontal, so width is what
+     they need and vertical is what we can afford to share with the chain. */
+  #tl-dock{position:fixed;left:0;right:0;bottom:0;height:260px;transition:right .25s ease;z-index:1400;background:var(--bg-secondary);border-top:1px solid var(--border-bright);box-shadow:0 -10px 34px var(--config-shadow);display:none;flex-direction:column}
+  #tl-dock.open{display:flex}
+  #tl-dock.drawer-open{right:min(360px,94vw)}
+  @media(max-width:760px){#tl-dock.drawer-open{right:0}}
+  #tl-dock.collapsed{height:auto !important}
+  #tl-dock.collapsed .tl-body,#tl-dock.collapsed .tl-grip{display:none}
+  .tl-grip{height:7px;flex-shrink:0;cursor:ns-resize;background:var(--bg-primary);border-bottom:1px solid var(--border);position:relative;touch-action:none}
+  .tl-grip::after{content:'';position:absolute;left:50%;top:3px;width:34px;height:1px;background:var(--border-bright);transform:translateX(-50%)}
+  .tl-grip:hover::after,.tl-grip.drag::after{background:var(--cyan);height:2px}
+  .tl-top{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;padding:.4rem .8rem;background:var(--bg-card);border-bottom:1px solid var(--border);flex-shrink:0}
+  .tl-title{font-family:var(--font-sans);font-weight:700;color:var(--cyan);font-size:.88rem;white-space:nowrap}
+  .tl-sub{color:var(--text-muted);font-size:.72rem;font-family:var(--font-mono);white-space:nowrap}
+  .tl-top .spacer{margin-left:auto}
+  .tl-sel{background:var(--bg-primary);border:1px solid var(--border);border-radius:5px;padding:.2rem .4rem;color:var(--cyan);font-family:var(--font-sans);font-size:.72rem;cursor:pointer;outline:none}
+  .tl-sel:hover,.tl-sel:focus{border-color:var(--cyan)}
+  .tl-seg{display:inline-flex;border:1px solid var(--border);border-radius:5px;overflow:hidden}
+  .tl-seg button{background:var(--bg-primary);border:none;color:var(--text-muted);font-family:var(--font-sans);font-size:.72rem;padding:.2rem .5rem;cursor:pointer}
+  .tl-seg button+button{border-left:1px solid var(--border)}
+  .tl-seg button.on{background:var(--bg-card);color:var(--cyan)}
+  .tl-body{flex:1;display:flex;min-height:0}
+  .tl-main{flex:1;min-width:0;overflow-y:auto;padding:.35rem .8rem .8rem}
+  .tl-side{width:min(330px,38vw);border-left:1px solid var(--border);background:var(--bg-primary);overflow-y:auto;flex-shrink:0}
+  @media(max-width:760px){.tl-body{flex-direction:column;overflow-y:auto}.tl-side{width:auto;border-left:none;border-top:1px solid var(--border-bright)}.tl-main{overflow:visible}}
+
+  .tl-axis{position:relative;height:13px}
+  .tl-axis span{position:absolute;top:0;transform:translateX(-50%);font-size:.62rem;color:var(--text-muted);font-family:var(--font-mono);font-weight:400;white-space:nowrap}
+
+  /* One row per contract. Side is its own column in the chain's own colours,
+     so which side a marker belongs to is never a matter of vertical position. */
+  .tl-tbl{width:100%;border-collapse:collapse;table-layout:fixed}
+  .tl-tbl th{padding:.15rem .35rem;font-size:.63rem;text-transform:uppercase;letter-spacing:.05em;color:var(--text-muted);font-weight:400;text-align:left;border-bottom:1px solid var(--border-bright);vertical-align:bottom}
+  .tl-tbl td{padding:0 .35rem;font-family:var(--font-mono);font-size:.72rem;color:var(--text-secondary);height:26px;vertical-align:middle}
+  .tl-tbl .c-strike{width:62px;text-align:right;color:var(--text-primary);font-size:.76rem;border-right:1px solid var(--border)}
+  .tl-tbl .c-strike small{display:block;font-size:.56rem;color:var(--amber);letter-spacing:.06em}
+  .tl-tbl .c-side{width:42px;text-align:center}
+  .tl-tbl .c-track{padding:0 7px}
+  .tl-tw{position:relative;height:26px}
+  .tl-tbl .c-n{width:30px;text-align:center;color:var(--text-primary)}
+  .tl-tbl .c-arc{width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tl-tbl .c-arc .ar{color:var(--text-muted)}
+  .tl-tbl .c-arc em,.tl-tbl .c-now em{font-style:normal}
+  .tl-tbl .c-now{width:86px;text-align:right;color:var(--text-primary);white-space:nowrap}
+  .tl-tbl .muted{color:var(--text-muted)}
+  @media(max-width:1150px){.tl-tbl .c-arc{display:none}}
+
+  .tl-r:nth-child(odd){background:var(--bg-table-row)}
+  .tl-r:nth-child(even){background:var(--bg-table-alt)}
+  .tl-r.r-atm{background:var(--atm-glow)}
+  .tl-r.r-grp td{border-top:1px solid var(--border)}
+  .tl-r .c-side .sd{display:inline-block;min-width:24px;padding:1px 4px;border-radius:3px;font-size:.62rem;font-weight:700;letter-spacing:.04em}
+  .tl-r .c-side .sd.ce{background:var(--green-dim);color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+  .tl-r .c-side .sd.pe{background:var(--red-dim);color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+  .tl-r.r-ce .c-side{border-left:3px solid var(--green)}
+  .tl-r.r-pe .c-side{border-left:3px solid var(--red)}
+
+  .tl-rail{position:absolute;left:0;right:0;top:50%;height:1px;background:var(--border)}
+  .tl-mk{position:absolute;top:50%;width:10px;height:10px;border-radius:2px;padding:0;border:none;cursor:pointer;transform:translate(-50%,-50%);transition:box-shadow .15s}
+  .tl-mk:hover{box-shadow:0 0 0 2px var(--bg-primary),0 0 0 3px var(--cyan)}
+  .tl-mk.sel{box-shadow:0 0 0 2px var(--bg-primary),0 0 0 3px var(--cyan)}
+  .tl-mk:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+  .tl-mk.k-building{background:transparent;box-shadow:inset 0 0 0 1.5px var(--amber)}
+  .tl-mk.k-building.up{background:var(--amber)}
+  .tl-mk.k-cover{background:var(--blue)}
+  .tl-mk.k-gamma{background:var(--red)}
+  .tl-mk.k-erosion{background:var(--purple)}
+  .tl-mk.unconf:not(.k-building){background:transparent;box-shadow:inset 0 0 0 1.5px currentColor}
+  .tl-mk.k-cover.unconf{color:var(--blue)} .tl-mk.k-gamma.unconf{color:var(--red)}
+  /* Price-level events: triangles for breaks, diamonds for OHL, so the
+     level-based class never reads as one of the rate-based squares. */
+  .tl-mk.k-brk-high{background:var(--green);border-radius:0;clip-path:polygon(50% 0%,100% 100%,0% 100%)}
+  .tl-mk.k-brk-low{background:var(--red);border-radius:0;clip-path:polygon(0% 0%,100% 0%,50% 100%)}
+  .tl-mk.k-ohl-low{background:var(--cyan);border-radius:0;clip-path:polygon(50% 0%,100% 50%,50% 100%,0% 50%)}
+  .tl-mk.k-ohl-high{background:var(--text-muted);border-radius:0;clip-path:polygon(50% 0%,100% 50%,50% 100%,0% 50%)}
+  .tl-mk.faded{opacity:.45}
+  .tl-link{position:absolute;top:50%;height:1px;background:var(--amber);opacity:.6;transform:translateY(-50%)}
+  .tl-legend{display:flex;column-gap:1rem;row-gap:.15rem;flex-wrap:wrap;padding:.1rem .2rem .35rem;font-size:.65rem;color:var(--text-muted)}
+  .tl-legend b{font-weight:400;white-space:nowrap}
+
+  .tl-sec{margin-top:.7rem;border-top:1px solid var(--border);padding-top:.5rem}
+  .tl-sec-h{font-size:.66rem;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted);margin-bottom:.4rem}
+  .tl-grp{margin-bottom:.7rem}
+  .tl-grp-h{display:flex;align-items:baseline;gap:.5rem;padding:.25rem .5rem;background:var(--bg-card);border-left:3px solid var(--border-bright);font-family:var(--font-mono);font-size:.74rem;color:var(--text-primary);margin-bottom:.3rem}
+  .tl-grp-h.atm{border-left-color:var(--amber);color:var(--amber)}
+  .tl-grp-h small{color:var(--text-muted);font-size:.66rem;margin-left:auto}
+  .tl-grp .log-entry{cursor:pointer;margin-bottom:.3rem}
+  .tl-grp .log-entry.sel{border-color:var(--cyan);border-left-color:var(--cyan)}
+
+  .tl-d{padding:.6rem .8rem}
+  .tl-d-head{border-left:3px solid var(--amber);background:var(--bg-card);padding:.45rem .6rem;margin-bottom:.5rem}
+  .tl-d-head.gamma{border-left-color:var(--red)}
+  .tl-d-head.erosion{border-left-color:var(--purple)}
+  .tl-d-head.building{border-left-style:dotted}
+  .tl-d-top{display:flex;align-items:baseline;justify-content:space-between;gap:.4rem;font-family:var(--font-mono);font-size:.8rem;color:var(--text-primary)}
+  .tl-d-meta{font-family:var(--font-mono);font-size:.66rem;color:var(--text-muted);margin-top:.2rem}
+  .tl-d-seq{font-size:.68rem;color:var(--text-secondary);margin-top:.1rem}
+  .tl-blk{border-top:1px solid var(--border);padding:.45rem 0}
+  .tl-blk-h{font-size:.63rem;text-transform:uppercase;letter-spacing:.07em;color:var(--text-muted);margin-bottom:.3rem}
+  .tl-row{display:flex;justify-content:space-between;gap:.5rem;font-family:var(--font-mono);font-size:.74rem;color:var(--text-secondary);padding:.08rem 0}
+  .tl-row b{color:var(--text-primary);font-weight:400}
+  .tl-arc{display:flex;align-items:baseline;gap:.4rem;font-family:var(--font-mono)}
+  .tl-arc .a1{color:var(--text-secondary);font-size:.78rem}
+  .tl-arc .a2{color:var(--text-primary);font-size:.92rem}
+  .tl-note{border-radius:4px;padding:.3rem .5rem;font-size:.68rem;margin-top:.35rem}
+  .tl-note.ok{background:var(--green-dim);color:var(--green)}
+  .tl-note.warn{background:var(--long-unwinding);color:var(--amber)}
+  .tl-chips{display:flex;flex-wrap:wrap;gap:.25rem}
+  .tl-chip{border:1px solid var(--border);border-radius:4px;padding:.12rem .35rem;font-family:var(--font-mono);font-size:.66rem;color:var(--text-secondary)}
+  .tl-chip.diff{border-color:var(--amber);color:var(--amber)}
+  .tl-nav{display:flex;align-items:center;justify-content:space-between;gap:.4rem;border-top:1px solid var(--border);padding-top:.45rem;margin-top:.2rem}
+  .tl-spark{width:100%;height:52px;display:block}
+  .tl-empty{text-align:center;color:var(--text-muted);font-size:.76rem;padding:1.4rem .5rem;line-height:1.5}
 </style>
 </head>
 <body>
@@ -518,6 +639,7 @@
     <div class="topbar-right">
       <span style="font-size:.82rem;color:var(--text-muted)" id="poll-counter">Polls: 0</span>
       <span style="font-size:.82rem;color:var(--text-muted)" id="last-update">—</span>
+      <button class="topbar-btn" id="btn-timeline" onclick="toggleTimeline()" title="Alert timeline — every alert by strike, in time order">📊</button>
       <button class="topbar-btn" id="btn-alerts" onclick="toggleAlertDrawer()" title="Squeeze alerts">🔔<span id="alert-badge" class="alert-badge" style="display:none">0</span></button>
       <button class="topbar-btn" id="btn-pause" onclick="togglePause()">⏸ Pause</button>
       <div class="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark mode">
@@ -670,6 +792,15 @@
       <div class="as-field"><label id="lbl-atmRange">ATM range ±</label><input id="as-atmRange" type="number" min="1" max="20" step="1"></div>
       <div class="as-field"><label id="lbl-cooldownMin">Cooldown (min)</label><input id="as-cooldownMin" type="number" min="1" max="60" step="1"></div>
     </div>
+    <div class="as-title" style="margin-top:.7rem;padding-top:.6rem;border-top:1px solid var(--border)">Price levels <span style="color:var(--text-muted);text-transform:none;letter-spacing:0">— OHL &amp; day high/low breaks</span></div>
+    <div class="as-grid">
+      <div class="as-field"><label id="lbl-ohlSettleMin">OHL settle (min)</label><input id="as-ohlSettleMin" type="number" min="1" max="180" step="1"></div>
+      <div class="as-field"><label id="lbl-ohlTolPct">OHL tolerance %</label><input id="as-ohlTolPct" type="number" min="0" max="10" step="0.1"></div>
+      <div class="as-field"><label id="lbl-ohlMinRangePct">OHL min range %</label><input id="as-ohlMinRangePct" type="number" min="0" max="200" step="1"></div>
+      <div class="as-field"><label id="lbl-breakMinPct">Break by ≥ %</label><input id="as-breakMinPct" type="number" min="0.1" max="50" step="0.1"></div>
+      <div class="as-field"><label id="lbl-breakConfirmPolls">Break confirm polls</label><input id="as-breakConfirmPolls" type="number" min="1" max="10" step="1"></div>
+      <div class="as-field"><label id="lbl-minOIPct">Min OI (% of peak)</label><input id="as-minOIPct" type="number" min="0" max="100" step="1"></div>
+    </div>
     <div class="as-actions">
       <button class="drawer-btn" onclick="saveAlertSettings()">💾 Save for this index</button>
       <button class="drawer-btn" onclick="applyAlertSettingsGlobal()">Apply to all indices</button>
@@ -686,6 +817,45 @@
 
   <div class="alert-log" id="alert-log">
     <div class="log-empty" id="log-empty">No alerts yet. The radar arms once the rolling window fills after launch.</div>
+  </div>
+</div>
+
+<!-- Alert timeline dock -->
+<div id="tl-dock">
+  <div class="tl-grip" id="tl-grip" title="Drag to resize"></div>
+  <div class="tl-top">
+    <span class="tl-title">📊 Alert timeline</span>
+    <span class="tl-sub" id="tl-context">—</span>
+    <span class="tl-seg" id="tl-view">
+      <button data-v="lanes" class="on" onclick="tlSetView('lanes')">Lanes</button>
+      <button data-v="list" onclick="tlSetView('list')">List</button>
+      <button data-v="both" onclick="tlSetView('both')">Both</button>
+    </span>
+    <select class="tl-sel" id="tl-inst" onchange="renderTimeline()" title="Instrument"></select>
+    <select class="tl-sel" id="tl-side" onchange="renderTimeline()" title="Side">
+      <option value="">Both sides</option>
+      <option value="CE">CE only</option>
+      <option value="PE">PE only</option>
+    </select>
+    <select class="tl-sel" id="tl-kind" onchange="renderTimeline()" title="Alert type">
+      <option value="">All types</option>
+      <option value="conf">Confirmed only</option>
+      <option value="gamma">Gamma only</option>
+      <option value="squeeze">Squeeze only</option>
+      <option value="erosion">Wall erosion only</option>
+      <option value="price">Price levels only</option>
+      <option value="break">Breaks only</option>
+      <option value="ohl">OHL only</option>
+    </select>
+    <span class="spacer"></span>
+    <span class="tl-sub" id="tl-count">0 events</span>
+    <button class="drawer-btn" onclick="exportTimelineCSV()" title="Download as CSV">⬇</button>
+    <button class="drawer-btn" id="tl-collapse" onclick="tlToggleCollapse()" title="Collapse / expand">▾</button>
+    <button class="drawer-btn" onclick="closeTimeline()" title="Close (Esc)">✕</button>
+  </div>
+  <div class="tl-body">
+    <div class="tl-main" id="tl-main"></div>
+    <div class="tl-side" id="tl-side-panel"></div>
   </div>
 </div>
 
@@ -1095,6 +1265,7 @@ function render(rows, expiryDate) {
   // Market Read narrative + squeeze radar
   try { updateMarketRead(rows, midIdx, pcr); } catch (e) { console.error('[OC] market-read error:', e); }
   try { checkSqueeze(rows, midIdx, nowTs); } catch (e) { console.error('[OC] squeeze error:', e); }
+  try { checkPriceLevels(rows, midIdx, nowTs); } catch (e) { console.error('[OC] price-level error:', e); }
 
   // Update summary cards
   if (expiryDate && !isNaN(expiryDate)) {
@@ -1178,6 +1349,8 @@ function render(rows, expiryDate) {
     html += '</tr>';
   }
   tbody.innerHTML = html;
+
+  lastRows = rows;
 
   // Update meta
   pollCount++;
@@ -1281,8 +1454,9 @@ function closeConfig() {
 }
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape'
-      && !$('config-overlay').classList.contains('hidden')
+  if (e.key !== 'Escape') return;
+  if ($('tl-dock') && $('tl-dock').classList.contains('open')) { closeTimeline(); return; }
+  if (!$('config-overlay').classList.contains('hidden')
       && $('dashboard').style.display === 'block') closeConfig();
 });
 
@@ -1345,6 +1519,7 @@ async function startDashboard() {
     // Hide config, show dashboard, start polling
     $('config-overlay').classList.add('hidden');
     $('dashboard').style.display = 'block';
+    openTimeline();   // dock is on by default — collapse with ▴ or close with ✕
     $('broker-badge').textContent = broker === 'dhan' ? 'Dhan' : 'Fyers';
     // Restore launch button so it's usable when config is reopened later
     btnGo.disabled = false;
@@ -1390,6 +1565,8 @@ function resetChainState() {
   erosionCooldown = {};
   activeSqueezeHl = {};
   radarArmed = false;
+  lastRows = [];
+  contractStats = {}; ohlState = {}; breakState = {}; firstPollTs = null;
   const rt = $('mr-radar-text'); if (rt) rt.textContent = 'Radar: waiting';
   const rd = $('mr-radar'); if (rd) rd.classList.remove('armed');
   const md = $('mr-data'); if (md) md.innerHTML = '<li>Waiting for first data poll…</li>';
@@ -1707,10 +1884,11 @@ function updateMarketRead(rows, midIdx, pcr) {
 // ══════════════════════════════════
 // Layered config: baked defaults → localStorage global → per-index overrides
 const ALERT_BAKED = {
-  global:   { windowMin: 4, oiDropPct: 3, ltpRisePct: 10, minPremium: 5, atmRange: 6, cooldownMin: 5 },
+  global:   { windowMin: 4, oiDropPct: 3, ltpRisePct: 10, minPremium: 5, atmRange: 6, cooldownMin: 5,
+              ohlSettleMin: 15, ohlTolPct: 0.5, ohlMinRangePct: 8, breakMinPct: 1.5, breakConfirmPolls: 2, minOIPct: 5 },
   overrides: {
-    BANKNIFTY: { oiDropPct: 4, ltpRisePct: 14, minPremium: 15, atmRange: 5 },
-    SENSEX:    { ltpRisePct: 12, minPremium: 10, atmRange: 5 }
+    BANKNIFTY: { oiDropPct: 4, ltpRisePct: 14, minPremium: 15, atmRange: 5, breakMinPct: 2, ohlMinRangePct: 10 },
+    SENSEX:    { ltpRisePct: 12, minPremium: 10, atmRange: 5, breakMinPct: 2 }
   },
   channels: { highlight: true, toast: true, sound: true, notify: false, muted: false }
 };
@@ -1722,10 +1900,41 @@ let buildingCooldown = {};   // re-arm delay after a BUILDING expires
 let erosionCooldown = {};    // per wall strike+side
 let alertIdSeq = 0;
 let activeSqueezeHl = {};    // { 'CE:25000': { until, gamma } }
-let alertLog = [];           // newest first, cap 200
+let alertLog = [];           // newest first, cap LOG_CAP
 let unreadAlerts = 0;
 let audioCtx = null;
 let radarArmed = false;
+const LOG_CAP = 2000;        // raised from 200 — timeline markers must never outlive their entry
+let alertUidSeq = 0;         // stable handle for timeline markers
+let lastRows = [];           // most recent chain rows, for "live now" lookups
+let tlSelUid = null;         // uid of the alert open in the detail panel
+
+// ── Per-contract session price levels (open / high / low) ──
+// The premium series already exists in oiHistory; these are running aggregates
+// so we never rescan it. Key is "CE:25000".
+let contractStats = {};      // key -> {open, openTs, high, highTs, low, lowTs, n, px}
+let ohlState = {};           // key -> {done, verdict:'high'|'low'|'none'|'late', invalidated}
+let breakState = {};         // key -> {hiLvl, loLvl, hiStreak, loStreak, hiTs, loTs}
+let firstPollTs = null;      // session start, for suppressing OHL on late-entering strikes
+const OHL_LATE_GRACE_MS = 5 * 60000;  // a contract must exist within 5 min of launch for OHL to mean anything
+const BREAK_ARM_MS = 2 * 60000;       // no break detection until a contract has some history
+
+// Context stamped onto every alert at emit time. Everything here is unrecoverable
+// after the fact — thresholds are editable mid-session, ATM moves, expiry switches.
+function alertCtx(nowTs) {
+  const inst = CONFIG.instrument;
+  const exp = allExpiries[selectedExpiryIdx];
+  const last = pcrHistory.length ? pcrHistory[pcrHistory.length - 1] : null;
+  return {
+    uid: ++alertUidSeq,
+    ts: nowTs,
+    instKey: inst,
+    expiry: exp ? (exp.label || exp.date || '') : '',
+    atm: last ? last.atm : 0,
+    pcr: last ? last.pcr : 0,
+    cfg: { ...resolveAlertCfg(inst) }
+  };
+}
 
 function loadAlertConfig() {
   const base = JSON.parse(JSON.stringify(ALERT_BAKED));
@@ -1850,6 +2059,7 @@ function checkSqueeze(rows, midIdx, nowTs) {
     if (buildingState[key]) {
       const entry = alertLog.find(e => e.type === 'building' && e.bid === buildingState[key].bid);
       if (entry) entry.status = 'upgraded';
+      f.bid = buildingState[key].bid;
       delete buildingState[key];
       f.wasBuilding = true;
     }
@@ -1905,9 +2115,9 @@ function emitBuilding(p, bid, nowTs) {
   const ch = alertConfig.channels;
   const name = INSTRUMENTS[CONFIG.instrument].name;
   const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  alertLog.unshift({ type: 'building', bid, status: 'building', time: timeStr, instrument: name,
+  alertLog.unshift({ ...alertCtx(nowTs), type: 'building', bid, status: 'building', time: timeStr, instrument: name,
     strike: p.strike, side: p.side, dOI: p.dOI, dLTP: p.dLTP, ltp: p.ltp, baseLtp: p.baseLtp });
-  if (alertLog.length > 200) alertLog.pop();
+  if (alertLog.length > LOG_CAP) alertLog.pop();
   unreadAlerts++;
   updateAlertBadge();
   renderAlertLog();
@@ -1955,8 +2165,8 @@ function emitErosion(side, strike, dOI, distStrikes, nowTs) {
   const ch = alertConfig.channels;
   const name = INSTRUMENTS[CONFIG.instrument].name;
   const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  alertLog.unshift({ type: 'erosion', time: timeStr, instrument: name, strike, side, dOI, distStrikes });
-  if (alertLog.length > 200) alertLog.pop();
+  alertLog.unshift({ ...alertCtx(nowTs), type: 'erosion', time: timeStr, instrument: name, strike, side, dOI, distStrikes });
+  if (alertLog.length > LOG_CAP) alertLog.pop();
   unreadAlerts++;
   updateAlertBadge();
   renderAlertLog();
@@ -1981,10 +2191,11 @@ function emitAlertBatch(batch, nowTs) {
   for (const f of batch) {
     const act = alertAction(f, nowTs);
     // Log (always, regardless of mute)
-    alertLog.unshift({ type: 'squeeze', time: timeStr, instrument: name, strike: f.strike, side: f.side,
+    alertLog.unshift({ ...alertCtx(nowTs), type: 'squeeze', time: timeStr, instrument: name, strike: f.strike, side: f.side,
       dOI: f.dOI, dLTP: f.dLTP, ltp: f.ltp, baseLtp: f.baseLtp, gamma: !!f.gamma, conf: !!f.conf,
-      oppOI: f.oppOI || 0, action: act.a, sqOff: act.sqOff, wasBuilding: !!f.wasBuilding });
-    if (alertLog.length > 200) alertLog.pop();
+      oppOI: f.oppOI || 0, action: act.a, sqOff: act.sqOff, wasBuilding: !!f.wasBuilding,
+      bid: f.bid || null, breadth: f.breadth || 1 });
+    if (alertLog.length > LOG_CAP) alertLog.pop();
     // Row highlight
     if (ch.highlight) activeSqueezeHl[f.side + ':' + f.strike] = { until: nowTs + (SIM.active ? 2 * simStepMs() : 10000), gamma: !!f.gamma };
   }
@@ -2020,6 +2231,177 @@ function emitAlertBatch(batch, nowTs) {
   }
 }
 
+// ══════════════════════════════════════════
+//  PRICE LEVELS — OHL + day high/low breaks
+// ══════════════════════════════════════════
+// Per option contract, not per index. Open is the first NONZERO tick seen for
+// that contract. OHL is declared once and then invalidated by the matching
+// break; breaks re-baseline so a trending premium can't fire every poll.
+
+// Concurrent OI direction over the alert window — this is what makes a premium
+// break additive to the OI alerts rather than a parallel stream.
+function rollingOIPct(strike, side, nowTs, windowMin) {
+  const hist = oiHistory[strike];
+  if (!hist || hist.length < 2) return 0;
+  const windowMs = windowMin * 60000;
+  let base = null;
+  for (let j = hist.length - 1; j >= 0; j--) { if (nowTs - hist[j].ts >= windowMs) { base = hist[j]; break; } }
+  if (!base) base = hist[0];
+  const cur = hist[hist.length - 1];
+  const b = side === 'CE' ? base.ceOI : base.peOI;
+  const c = side === 'CE' ? cur.ceOI : cur.peOI;
+  return b > 0 ? (c - b) / b * 100 : 0;
+}
+
+function checkPriceLevels(rows, midIdx, nowTs) {
+  const cfg = resolveAlertCfg();
+  if (firstPollTs == null) firstPollTs = nowTs;
+
+  // 1. Track open/high/low for EVERY contract, in or out of the ATM band, so a
+  //    strike that drifts into range later already has a real session history.
+  for (const r of rows) {
+    for (const side of ['CE', 'PE']) {
+      const px = side === 'CE' ? r.ceLTP : r.peLTP;
+      if (!(px > 0)) continue;                       // first NONZERO tick is the open
+      const key = side + ':' + r.strike;
+      const st = contractStats[key];
+      if (!st) {
+        contractStats[key] = { open: px, openTs: nowTs, high: px, highTs: nowTs, low: px, lowTs: nowTs, n: 1, px };
+        continue;
+      }
+      if (px > st.high) { st.high = px; st.highTs = nowTs; }
+      if (px < st.low)  { st.low = px;  st.lowTs = nowTs; }
+      st.px = px; st.n++;
+    }
+  }
+
+  // 2. Only evaluate near-ATM, liquid contracts — the gate is what keeps this
+  //    from producing ~80 candidates a session instead of ~15.
+  let maxCeOI = 0, maxPeOI = 0;
+  for (const r of rows) { if (r.ceOI > maxCeOI) maxCeOI = r.ceOI; if (r.peOI > maxPeOI) maxPeOI = r.peOI; }
+  const lo = Math.max(0, midIdx - cfg.atmRange);
+  const hi = Math.min(rows.length - 1, midIdx + cfg.atmRange);
+
+  for (let i = lo; i <= hi; i++) {
+    const r = rows[i];
+    for (const side of ['CE', 'PE']) {
+      const px = side === 'CE' ? r.ceLTP : r.peLTP;
+      const oi = side === 'CE' ? r.ceOI : r.peOI;
+      const peak = side === 'CE' ? maxCeOI : maxPeOI;
+      if (!(px >= cfg.minPremium)) continue;
+      if (!(peak > 0) || oi < peak * cfg.minOIPct / 100) continue;   // liquidity floor, scales with the chain
+      const key = side + ':' + r.strike;
+      const st = contractStats[key];
+      if (!st || st.n < 3) continue;
+      const dOI = rollingOIPct(r.strike, side, nowTs, cfg.windowMin);
+      checkBreakLevels(key, r.strike, side, st, px, dOI, nowTs, cfg);
+      checkOHL(key, r.strike, side, st, px, dOI, nowTs, cfg);
+    }
+  }
+}
+
+function checkBreakLevels(key, strike, side, st, px, dOI, nowTs, cfg) {
+  if (nowTs - st.openTs < BREAK_ARM_MS) return;
+  let b = breakState[key];
+  if (!b) { breakState[key] = { hiLvl: st.high, loLvl: st.low, hiStreak: 0, loStreak: 0, hiTs: 0, loTs: 0, hiN: 0, loN: 0 }; return; }
+  const cd = cfg.cooldownMin * 60000;
+
+  // A break must be a NEW session extreme and meaningfully past the level at
+  // which we last fired. The bar then DOUBLES each time: a premium trending in
+  // a straight line would otherwise fire every few minutes all session. Each
+  // successive break has to be twice the move the last one needed.
+  const needHi = cfg.breakMinPct * Math.pow(2, b.hiN);
+  const needLo = cfg.breakMinPct * Math.pow(2, b.loN);
+
+  if (px >= st.high && px > b.hiLvl * (1 + needHi / 100)) {
+    b.hiStreak++;
+    if (b.hiStreak >= cfg.breakConfirmPolls && nowTs - b.hiTs >= cd) {
+      emitBreak('high', key, strike, side, st, px, b.hiLvl, dOI, nowTs, b.hiN + 1, needHi);
+      b.hiLvl = px; b.hiTs = nowTs; b.hiStreak = 0; b.hiN++;
+    }
+  } else b.hiStreak = 0;
+
+  if (px <= st.low && px < b.loLvl * (1 - needLo / 100)) {
+    b.loStreak++;
+    if (b.loStreak >= cfg.breakConfirmPolls && nowTs - b.loTs >= cd) {
+      emitBreak('low', key, strike, side, st, px, b.loLvl, dOI, nowTs, b.loN + 1, needLo);
+      b.loLvl = px; b.loTs = nowTs; b.loStreak = 0; b.loN++;
+    }
+  } else b.loStreak = 0;
+}
+
+function checkOHL(key, strike, side, st, px, dOI, nowTs, cfg) {
+  if (ohlState[key] && ohlState[key].done) return;              // one-shot
+  if (nowTs - st.openTs < cfg.ohlSettleMin * 60000) return;
+  // A contract that only entered the chain window mid-session has no real open
+  if (st.openTs - firstPollTs > OHL_LATE_GRACE_MS) { ohlState[key] = { done: true, verdict: 'late' }; return; }
+  // Without a realised range, open trivially equals both extremes
+  const rangePct = st.open > 0 ? (st.high - st.low) / st.open * 100 : 0;
+  if (rangePct < cfg.ohlMinRangePct) return;                     // undecided — try again next poll
+
+  const tol = cfg.ohlTolPct / 100;
+  let verdict = null;
+  if (st.high <= st.open * (1 + tol)) verdict = 'high';          // never traded above its open
+  else if (st.low >= st.open * (1 - tol)) verdict = 'low';       // never traded below its open
+  ohlState[key] = { done: true, verdict: verdict || 'none' };
+  if (verdict) emitOHL(verdict, key, strike, side, st, px, dOI, nowTs, rangePct);
+}
+
+function emitOHL(verdict, key, strike, side, st, px, dOI, nowTs, rangePct) {
+  const ch = alertConfig.channels;
+  const name = INSTRUMENTS[CONFIG.instrument].name;
+  const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  alertLog.unshift({ ...alertCtx(nowTs), type: 'ohl', sub: verdict, time: timeStr, instrument: name,
+    strike, side, open: st.open, high: st.high, low: st.low, ltp: px, dOI, rangePct,
+    action: verdict === 'low' ? 'DEMAND HELD' : 'SUPPLY CAPPED' });
+  if (alertLog.length > LOG_CAP) alertLog.pop();
+  unreadAlerts++;
+  updateAlertBadge();
+  renderAlertLog();
+  // Bias note, not a trigger — no toast or sound by design
+  if (ch.highlight) activeSqueezeHl[side + ':' + strike] = { until: nowTs + (SIM.active ? 2 * simStepMs() : 10000), building: true };
+}
+
+function emitBreak(dir, key, strike, side, st, px, prevLvl, dOI, nowTs, seq, needPct) {
+  const ch = alertConfig.channels;
+  const name = INSTRUMENTS[CONFIG.instrument].name;
+  const timeStr = new Date(nowTs).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const beyond = prevLvl > 0 ? Math.abs(px - prevLvl) / prevLvl * 100 : 0;
+
+  // A break through the extreme that OHL was built on kills that read
+  let invalidates = false;
+  const oh = ohlState[key];
+  if (oh && oh.done && !oh.invalidated && oh.verdict === dir) { oh.invalidated = true; invalidates = true; }
+
+  // OI direction at the moment of the break is what gives it meaning
+  const oiFalling = dOI < 0;
+  const action = dir === 'high'
+    ? (oiFalling ? 'BREAKOUT + COVERING' : 'BREAKOUT · WRITING INTO IT')
+    : (oiFalling ? 'BREAKDOWN + UNWINDING' : 'BREAKDOWN · WRITING INTO IT');
+
+  alertLog.unshift({ ...alertCtx(nowTs), type: 'break', sub: dir, time: timeStr, instrument: name,
+    strike, side, open: st.open, high: st.high, low: st.low, ltp: px, prevLvl, beyond, dOI,
+    oiFalling, invalidatesOhl: invalidates, action, seq, needPct });
+  if (alertLog.length > LOG_CAP) alertLog.pop();
+  unreadAlerts++;
+  updateAlertBadge();
+  renderAlertLog();
+  if (ch.highlight) activeSqueezeHl[side + ':' + strike] = { until: nowTs + (SIM.active ? 2 * simStepMs() : 10000), gamma: dir === 'high' };
+  if (ch.muted) return;
+  if (seq > 1 && !invalidates) return;   // extensions are timeline-only — no toast, no sound
+  if (ch.toast) {
+    const t = $('alert-toast');
+    $('alert-toast-title').textContent = `${dir === 'high' ? '▲ Day high break' : '▼ Day low break'} · ${action}`
+      + (invalidates ? ' · invalidates OHL' : '');
+    $('alert-toast-body').textContent = `${side} ${strike.toLocaleString('en-IN')} ₹${px.toFixed(2)} — ${beyond.toFixed(1)}% past prior ${dir} ₹${prevLvl.toFixed(2)} · OI ${dOI >= 0 ? '+' : ''}${dOI.toFixed(1)}% — ${name}`;
+    t.classList.toggle('gamma', dir === 'high' && oiFalling);
+    t.classList.add('show');
+    clearTimeout(t._hideTimer);
+    t._hideTimer = setTimeout(() => t.classList.remove('show'), 6000);
+  }
+  if (ch.sound) beep(oiFalling);
+}
+
 function beep(double) {
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
@@ -2046,37 +2428,62 @@ function updateAlertBadge() {
   else b.style.display = 'none';
 }
 function renderAlertLog() {
+  if ($('tl-dock') && $('tl-dock').classList.contains('open')) { try { renderTimeline(); } catch (e) {} }
   const wrap = $('alert-log');
   if (!alertLog.length) { wrap.innerHTML = '<div class="log-empty" id="log-empty">No alerts yet. The radar arms once the rolling window fills after launch.</div>'; return; }
-  wrap.innerHTML = alertLog.map(e => {
-    if (e.type === 'building') {
-      const st = e.status === 'upgraded' ? '<span class="le-conf">→ UPGRADED</span>'
-               : e.status === 'expired' ? '<span class="le-exp">→ EXPIRED</span>' : '';
-      return `<div class="log-entry building">
-        <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span><span class="le-act bias">${e.side === 'PE' ? 'SHORT BIAS' : 'LONG BIAS'}</span><span class="le-sev">⚠ BUILDING</span></div>
-        <div>${e.time} · ₹${e.baseLtp.toFixed(1)} → ₹${e.ltp.toFixed(1)} (+${e.dLTP.toFixed(0)}%) · OI ${e.dOI.toFixed(1)}% ${st}</div>
-      </div>`;
-    }
-    if (e.type === 'erosion') {
-      return `<div class="log-entry erosion">
-        <div class="le-head"><span>${e.instrument} ${e.side} wall ${e.strike.toLocaleString('en-IN')}</span><span class="le-sev">🧱 EROSION</span></div>
-        <div>${e.time} · wall OI ${e.dOI.toFixed(1)}% · spot ${e.distStrikes} strike${e.distStrikes === 1 ? '' : 's'} away</div>
-      </div>`;
-    }
-    return `<div class="log-entry${e.gamma ? ' gamma' : ''}">
-      <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span>${(e.action || '').split(' + ').filter(Boolean).map(p => `<span class="le-act${p.startsWith('CLOSE') ? ' close' : p.startsWith('GO') ? ' go' : p.includes('BIAS') ? ' bias' : ''}">${p}</span>`).join('')}<span class="le-sev">${e.gamma ? 'GAMMA' : 'COVER'}</span></div>
-      <div>${e.time} · ₹${(e.baseLtp != null ? e.baseLtp : 0).toFixed(1)} → ₹${(e.ltp != null ? e.ltp : 0).toFixed(1)} (+${e.dLTP.toFixed(0)}%) · OI ${e.dOI.toFixed(1)}%${e.sqOff ? ' · <span class="le-sqoff">sq-off</span>' : ''}${e.wasBuilding ? ' · <span class="le-conf">▲ from building</span>' : ''}</div>${e.conf ? `
-      <div><span class="le-conf">CONFIRMED — ${e.side === 'CE' ? 'PE' : 'CE'} writing +${(e.oppOI || 0).toFixed(1)}%</span></div>` : ''}
+  wrap.innerHTML = alertLog.map(e => logEntryHTML(e)).join('');
+}
+
+// One card renderer, shared by the drawer stream and the timeline's grouped list.
+// `sel` outlines the card; `click` makes it select into the timeline detail panel.
+function logEntryHTML(e, sel, click) {
+  const extra = (sel ? ' sel' : '') + '';
+  const on = click && e.uid ? ` onclick="tlSelect(${e.uid})"` : '';
+  if (e.type === 'building') {
+    const st = e.status === 'upgraded' ? '<span class="le-conf">→ UPGRADED</span>'
+             : e.status === 'expired' ? '<span class="le-exp">→ EXPIRED</span>' : '';
+    return `<div class="log-entry building${extra}"${on}>
+      <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span><span class="le-act bias">${e.side === 'PE' ? 'SHORT BIAS' : 'LONG BIAS'}</span><span class="le-sev">⚠ BUILDING</span></div>
+      <div>${e.time} · ₹${e.baseLtp.toFixed(1)} → ₹${e.ltp.toFixed(1)} (+${e.dLTP.toFixed(0)}%) · OI ${e.dOI.toFixed(1)}% ${st}</div>
     </div>`;
-  }).join('');
+  }
+  if (e.type === 'ohl') {
+    const up = e.sub === 'low';
+    return `<div class="log-entry ohl${extra}"${on}>
+      <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span><span class="le-act bias">${e.action}</span><span class="le-sev">${up ? '◆ OPEN = LOW' : '◇ OPEN = HIGH'}</span></div>
+      <div>${e.time} · open ₹${e.open.toFixed(1)} · range ₹${e.low.toFixed(1)}–₹${e.high.toFixed(1)} (${e.rangePct.toFixed(0)}%) · OI ${e.dOI >= 0 ? '+' : ''}${e.dOI.toFixed(1)}%</div>
+    </div>`;
+  }
+  if (e.type === 'break') {
+    const up = e.sub === 'high';
+    return `<div class="log-entry brk ${up ? 'up' : 'down'}${extra}"${on}>
+      <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span><span class="le-act${e.oiFalling ? ' go' : ' bias'}">${e.action}</span><span class="le-sev">${up ? '▲ HIGH BREAK' : '▼ LOW BREAK'}</span></div>
+      <div>${e.time} · ₹${e.ltp.toFixed(1)} · ${e.beyond.toFixed(1)}% past prior ${e.sub} ₹${e.prevLvl.toFixed(1)} · OI ${e.dOI >= 0 ? '+' : ''}${e.dOI.toFixed(1)}%</div>${e.invalidatesOhl ? `
+      <div><span class="le-exp">invalidates the earlier open = ${e.sub} read</span></div>` : ''}
+    </div>`;
+  }
+  if (e.type === 'erosion') {
+    return `<div class="log-entry erosion${extra}"${on}>
+      <div class="le-head"><span>${e.instrument} ${e.side} wall ${e.strike.toLocaleString('en-IN')}</span><span class="le-sev">🧱 EROSION</span></div>
+      <div>${e.time} · wall OI ${e.dOI.toFixed(1)}% · spot ${e.distStrikes} strike${e.distStrikes === 1 ? '' : 's'} away</div>
+    </div>`;
+  }
+  return `<div class="log-entry${e.gamma ? ' gamma' : ''}${extra}"${on}>
+    <div class="le-head"><span>${e.instrument} ${e.side} ${e.strike.toLocaleString('en-IN')}</span>${(e.action || '').split(' + ').filter(Boolean).map(p => `<span class="le-act${p.startsWith('CLOSE') ? ' close' : p.startsWith('GO') ? ' go' : p.includes('BIAS') ? ' bias' : ''}">${p}</span>`).join('')}<span class="le-sev">${e.gamma ? 'GAMMA' : 'COVER'}</span></div>
+    <div>${e.time} · ₹${(e.baseLtp != null ? e.baseLtp : 0).toFixed(1)} → ₹${(e.ltp != null ? e.ltp : 0).toFixed(1)} (+${e.dLTP.toFixed(0)}%) · OI ${e.dOI.toFixed(1)}%${e.sqOff ? ' · <span class="le-sqoff">sq-off</span>' : ''}${e.wasBuilding ? ' · <span class="le-conf">▲ from building</span>' : ''}</div>${e.conf ? `
+    <div><span class="le-conf">CONFIRMED — ${e.side === 'CE' ? 'PE' : 'CE'} writing +${(e.oppOI || 0).toFixed(1)}%</span></div>` : ''}
+  </div>`;
 }
 function toggleAlertDrawer() {
   const d = $('alert-drawer');
   const opening = !d.classList.contains('open');
   d.classList.toggle('open');
   if (opening) { unreadAlerts = 0; updateAlertBadge(); refreshAlertSettingsUI(CONFIG.instrument || 'NIFTY'); }
+  // Drawer and dock both live on the right edge — keep the dock clear of it
+  const dock = $('tl-dock');
+  if (dock) { dock.classList.toggle('drawer-open', d.classList.contains('open')); tlReflow(); }
 }
-function clearAlertLog() { alertLog = []; renderAlertLog(); }
+function clearAlertLog() { alertLog = []; tlSelUid = null; renderAlertLog(); }
 function toggleMute() {
   alertConfig.channels.muted = !alertConfig.channels.muted;
   persistAlertConfig();
@@ -2086,7 +2493,8 @@ function toggleMute() {
 }
 
 // ── Alert settings UI ──
-const AS_FIELDS = ['windowMin', 'oiDropPct', 'ltpRisePct', 'minPremium', 'atmRange', 'cooldownMin'];
+const AS_FIELDS = ['windowMin', 'oiDropPct', 'ltpRisePct', 'minPremium', 'atmRange', 'cooldownMin',
+                   'ohlSettleMin', 'ohlTolPct', 'ohlMinRangePct', 'breakMinPct', 'breakConfirmPolls', 'minOIPct'];
 function toggleAlertSettings() {
   const s = $('alert-settings');
   s.classList.toggle('open');
@@ -2154,6 +2562,512 @@ function resetAlertSettings() {
   try { localStorage.removeItem(ALERT_STORE_KEY); } catch (e) {}
   refreshAlertSettingsUI();
   showAlertToastMsg('Reset to defaults');
+}
+
+// ══════════════════════════════════
+//  ALERT TIMELINE
+// ══════════════════════════════════
+// Lanes = strikes in price order, x = clock time. The drawer stays the live
+// stream; this is the review surface. Nothing here writes to alert state.
+
+const TL_OPEN_MIN = 9 * 60 + 15;   // 09:15 IST
+const TL_CLOSE_MIN = 15 * 60 + 30; // 15:30 IST
+const TL_MIN_H = 130, TL_HKEY = 'oc_tl_dock_h';
+let tlView = 'lanes';              // lanes | list | both
+let tlDockH = 260;
+
+function istMin(ts) {
+  const hm = istHM(ts);
+  return parseInt(hm.slice(0, 2), 10) * 60 + parseInt(hm.slice(3, 5), 10);
+}
+// An alert is only classed a "kind" once — building, gamma, cover, erosion.
+function tlKind(e) {
+  if (e.type === 'erosion') return 'erosion';
+  if (e.type === 'building') return 'building';
+  if (e.type === 'ohl') return e.sub === 'high' ? 'ohl-high' : 'ohl-low';
+  if (e.type === 'break') return e.sub === 'high' ? 'brk-high' : 'brk-low';
+  return e.gamma ? 'gamma' : 'cover';
+}
+const TL_KIND_LABEL = { erosion: 'wall erosion', building: 'building', gamma: 'gamma', cover: 'cover',
+  'ohl-high': 'open = high', 'ohl-low': 'open = low', 'brk-high': 'day high break', 'brk-low': 'day low break' };
+function tlKindLabel(e) { return TL_KIND_LABEL[tlKind(e)] || tlKind(e); }
+// Price-level events are level-based, the OI ones are rate-based — different class, different shape
+function tlIsPrice(e) { return e.type === 'ohl' || e.type === 'break'; }
+function tlLiveRow(strike) {
+  for (const r of lastRows) if (r.strike === strike) return r;
+  return null;
+}
+// Follow-through is only meaningful against the chain that's actually loaded.
+function tlLive(e) {
+  if (e.instKey !== CONFIG.instrument) return null;
+  const exp = allExpiries[selectedExpiryIdx];
+  const curExp = exp ? (exp.label || exp.date || '') : '';
+  if (e.expiry && curExp && e.expiry !== curExp) return null;
+  const r = tlLiveRow(e.strike);
+  if (!r) return null;
+  const ltp = e.side === 'CE' ? r.ceLTP : r.peLTP;
+  if (!(ltp > 0)) return null;
+  const since = e.ltp > 0 ? (ltp - e.ltp) / e.ltp * 100 : null;
+  return { ltp, since };  // since === null for wall-erosion alerts
+}
+
+// The dock pushes the dashboard up rather than covering it, so the chain keeps
+// every column and only gives up vertical space.
+function tlReflow() {
+  const d = $('tl-dock'), dash = $('dashboard');
+  if (!d || !dash) return;
+  if (!d.classList.contains('open')) { dash.style.paddingBottom = ''; return; }
+  if (!d.classList.contains('collapsed')) d.style.height = tlDockH + 'px';
+  else d.style.height = '';
+  dash.style.paddingBottom = (d.offsetHeight + 12) + 'px';
+}
+function toggleTimeline() {
+  if ($('tl-dock').classList.contains('open')) closeTimeline(); else openTimeline();
+}
+function openTimeline() {
+  const inst = $('tl-inst');
+  const keys = [...new Set(alertLog.map(e => e.instKey).filter(Boolean))];
+  if (!keys.includes(CONFIG.instrument)) keys.unshift(CONFIG.instrument);
+  const prev = inst.value;
+  inst.innerHTML = keys.map(k => `<option value="${k}">${INSTRUMENTS[k] ? INSTRUMENTS[k].name : k}</option>`).join('');
+  inst.value = keys.includes(prev) ? prev : CONFIG.instrument;
+  $('tl-dock').classList.add('open');
+  $('btn-timeline').classList.add('active');
+  unreadAlerts = 0; updateAlertBadge();
+  renderTimeline();
+  tlReflow();
+}
+function closeTimeline() {
+  $('tl-dock').classList.remove('open');
+  $('btn-timeline').classList.remove('active');
+  tlReflow();
+}
+function tlToggleCollapse() {
+  const d = $('tl-dock');
+  d.classList.toggle('collapsed');
+  $('tl-collapse').textContent = d.classList.contains('collapsed') ? '▴' : '▾';
+  tlReflow();
+}
+function tlSetView(v) {
+  tlView = v;
+  for (const b of $('tl-view').children) b.classList.toggle('on', b.dataset.v === v);
+  renderTimeline();
+}
+function tlSetHeight(px) {
+  tlDockH = Math.max(TL_MIN_H, Math.min(px, window.innerHeight - 120));
+  try { localStorage.setItem(TL_HKEY, tlDockH); } catch (e) {}
+  tlReflow();
+}
+function tlInitDock() {
+  try { const v = parseInt(localStorage.getItem(TL_HKEY), 10); if (v >= TL_MIN_H) tlDockH = v; } catch (e) {}
+  const grip = $('tl-grip');
+  if (!grip) return;
+  let dragging = false;
+  grip.addEventListener('pointerdown', ev => {
+    if ($('tl-dock').classList.contains('collapsed')) return;
+    dragging = true; grip.classList.add('drag');
+    grip.setPointerCapture(ev.pointerId); ev.preventDefault();
+  });
+  grip.addEventListener('pointermove', ev => {
+    if (!dragging) return;
+    tlSetHeight(window.innerHeight - ev.clientY);
+  });
+  const stop = ev => {
+    if (!dragging) return;
+    dragging = false; grip.classList.remove('drag');
+    try { grip.releasePointerCapture(ev.pointerId); } catch (e) {}
+  };
+  grip.addEventListener('pointerup', stop);
+  grip.addEventListener('pointercancel', stop);
+  window.addEventListener('resize', tlReflow);
+}
+
+function tlFiltered() {
+  const inst = $('tl-inst').value || CONFIG.instrument;
+  const side = $('tl-side').value;
+  const kind = $('tl-kind').value;
+  return alertLog.filter(e => {
+    if (e.instKey !== inst) return false;
+    if (side && e.side !== side) return false;
+    if (kind === 'conf' && !e.conf) return false;
+    if (kind === 'gamma' && !e.gamma) return false;
+    if (kind === 'squeeze' && e.type !== 'squeeze') return false;
+    if (kind === 'erosion' && e.type !== 'erosion') return false;
+    if (kind === 'price' && !tlIsPrice(e)) return false;
+    if (kind === 'break' && e.type !== 'break') return false;
+    if (kind === 'ohl' && e.type !== 'ohl') return false;
+    if (!e.ts) return false;
+    return true;
+  });
+}
+
+function renderTimeline() {
+  const events = tlFiltered();
+  const main = $('tl-main');
+  $('tl-count').textContent = `${events.length} event${events.length === 1 ? '' : 's'}`;
+
+  const instKey = $('tl-inst').value || CONFIG.instrument;
+  const expLabel = [...new Set(events.map(e => e.expiry).filter(Boolean))];
+  $('tl-context').textContent = (INSTRUMENTS[instKey] ? INSTRUMENTS[instKey].name : instKey)
+    + (expLabel.length === 1 ? ' · ' + expLabel[0] : expLabel.length > 1 ? ' · ' + expLabel.length + ' expiries' : '');
+
+  if (!events.length) {
+    main.innerHTML = alertLog.length
+      ? `<div class="tl-empty">No alerts match these filters.<br>${alertLog.length} alert${alertLog.length === 1 ? '' : 's'} in the log overall — widen the instrument, side, or type.</div>`
+      : `<div class="tl-empty">No alerts yet.<br>Strikes appear here as they fire, newest to the right. The radar arms once the rolling window fills after launch.</div>`;
+    $('tl-side-panel').innerHTML = '';
+    return;
+  }
+
+  // Axis: the session, widened if anything fell outside it (sim runs, odd clocks)
+  let lo = TL_OPEN_MIN, hi = TL_CLOSE_MIN;
+  for (const e of events) { const m = istMin(e.ts); if (m < lo) lo = m; if (m > hi) hi = m; }
+  const span = Math.max(1, hi - lo);
+  const pos = ts => ((istMin(ts) - lo) / span) * 100;
+
+  // Ticks on the hour, thinned so labels never collide
+  const ticks = [];
+  const stepH = span > 300 ? 60 : span > 120 ? 30 : 15;
+  for (let m = Math.ceil(lo / stepH) * stepH; m <= hi; m += stepH) {
+    ticks.push({ m, label: String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') });
+  }
+
+  const atmNow = pcrHistory.length ? pcrHistory[pcrHistory.length - 1].atm : 0;
+
+  // One row per CONTRACT (strike + side), not per strike. Side gets its own
+  // column and the chain's own colour convention (CE green / PE red), so there
+  // is no reading a marker's vertical position to work out which side it is.
+  const byContract = {};
+  for (const e of events) {
+    const k = e.strike + ':' + e.side;
+    (byContract[k] = byContract[k] || { strike: e.strike, side: e.side, evs: [] }).evs.push(e);
+  }
+  const contracts = Object.values(byContract).sort((a, b) =>
+    b.strike - a.strike || (a.side === 'CE' ? -1 : 1));   // strike desc, CE above PE
+  const strikes = [...new Set(contracts.map(c => c.strike))];
+  const byStrike = {};
+  for (const e of events) (byStrike[e.strike] = byStrike[e.strike] || []).push(e);
+
+  let html = '';
+  if (tlView !== 'list') {
+  html += `<div class="tl-legend">`
+    + `<b style="color:var(--amber)">■ building</b>`
+    + `<b style="color:var(--blue)">■ cover</b>`
+    + `<b style="color:var(--red)">■ gamma</b>`
+    + `<b style="color:var(--purple)">■ wall</b>`
+    + `<b style="color:var(--green)">▲ high break</b>`
+    + `<b style="color:var(--red)">▼ low break</b>`
+    + `<b style="color:var(--cyan)">◆ open = low</b>`
+    + `<b>◆ open = high</b>`
+    + `<b>faded = OI rising · hollow = unconfirmed</b>`
+    + `</div>`;
+
+  html += `<table class="tl-tbl"><thead><tr>`
+    + `<th class="c-strike">Strike</th><th class="c-side">Side</th>`
+    + `<th class="c-track"><div class="tl-axis">`
+    + ticks.map(t => `<span style="left:${((t.m - lo) / span) * 100}%">${t.label}</span>`).join('')
+    + `</div></th>`
+    + `<th class="c-n">n</th><th class="c-arc">Premium arc</th><th class="c-now">Live now</th>`
+    + `</tr></thead><tbody>`;
+
+  for (const c of contracts) {
+    const evs = c.evs.slice().sort((a, b) => a.ts - b.ts);
+    const isATM = c.strike === atmNow;
+    const isCE = c.side === 'CE';
+    // First row of a strike group carries the strike cell and the group divider
+    const firstOfStrike = contracts.find(x => x.strike === c.strike) === c;
+    const rowsInGroup = contracts.filter(x => x.strike === c.strike).length;
+
+    html += `<tr class="tl-r ${isCE ? 'r-ce' : 'r-pe'}${isATM ? ' r-atm' : ''}${firstOfStrike ? ' r-grp' : ''}">`;
+    if (firstOfStrike) {
+      html += `<td class="c-strike" rowspan="${rowsInGroup}">${c.strike.toLocaleString('en-IN')}`
+        + (isATM ? `<small>ATM</small>` : '') + `</td>`;
+    }
+    html += `<td class="c-side"><span class="sd ${isCE ? 'ce' : 'pe'}">${c.side}</span></td>`;
+
+    // ── time track ──
+    html += `<td class="c-track"><div class="tl-tw"><div class="tl-rail"></div>`;
+    for (const e of evs) {
+      if (e.type !== 'squeeze' || !e.bid) continue;
+      const b = evs.find(x => x.type === 'building' && x.bid === e.bid);
+      if (!b) continue;
+      const x1 = pos(b.ts), x2 = pos(e.ts);
+      html += `<div class="tl-link" style="left:${x1}%;width:${Math.max(0, x2 - x1)}%"></div>`;
+    }
+    for (const e of evs) {
+      const upgraded = e.type === 'building' && e.status === 'upgraded';
+      const cls = ['tl-mk', 'k-' + tlKind(e), upgraded ? 'up' : '',
+                   (e.type === 'squeeze' && !e.conf) ? 'unconf' : '',
+                   (e.type === 'break' && !e.oiFalling) ? 'faded' : '',
+                   e.uid === tlSelUid ? 'sel' : ''].filter(Boolean).join(' ');
+      const tip = `${e.time} · ${c.side} ${c.strike.toLocaleString('en-IN')} · ${tlKindLabel(e)}`
+        + (tlIsPrice(e) ? ` · ₹${e.ltp.toFixed(2)} · OI ${e.dOI >= 0 ? '+' : ''}${e.dOI.toFixed(1)}%`
+           : e.type === 'erosion' ? ` · OI ${e.dOI.toFixed(1)}%` : ` · ${e.dLTP >= 0 ? '+' : ''}${e.dLTP.toFixed(0)}%`)
+        + (e.conf ? ' · confirmed' : '') + (e.invalidatesOhl ? ' · invalidates OHL' : '');
+      html += `<button class="${cls}" style="left:${pos(e.ts)}%" title="${tip}" aria-label="${tip}" onclick="tlSelect(${e.uid})"></button>`;
+    }
+    html += `</div></td>`;
+
+    html += `<td class="c-n">${evs.length}</td>`;
+
+    // ── premium arc across this contract's whole sequence ──
+    // OI alerts carry baseLtp; price-level alerts carry the contract's own open
+    const withP = evs.filter(x => x.ltp > 0 && (x.baseLtp > 0 || x.open > 0));
+    if (withP.length) {
+      const a = withP[0], z = withP[withP.length - 1];
+      const from = a.baseLtp > 0 ? a.baseLtp : a.open;
+      const cum = (z.ltp - from) / from * 100;
+      html += `<td class="c-arc">${from.toFixed(2)} <span class="ar">→</span> ${z.ltp.toFixed(2)}`
+        + ` <em style="color:${cum >= 0 ? 'var(--green)' : 'var(--red)'}">${cum >= 0 ? '+' : ''}${cum.toFixed(0)}%</em></td>`;
+    } else {
+      const w = evs.find(x => x.type === 'erosion');
+      html += `<td class="c-arc muted">${w ? `wall OI ${w.dOI.toFixed(1)}%` : '—'}</td>`;
+    }
+
+    // ── follow-through, anchored to this contract's last priced event ──
+    const anchor = [...evs].reverse().find(x => x.ltp > 0);
+    const live = anchor ? tlLive(anchor) : null;
+    html += `<td class="c-now">`
+      + (live ? `${live.ltp.toFixed(2)}` + (live.since == null ? ''
+                  : ` <em style="color:${live.since > 0 ? 'var(--green)' : live.since < 0 ? 'var(--red)' : 'var(--text-muted)'}">${live.since > 0 ? '+' : ''}${live.since.toFixed(0)}%</em>`)
+              : `<span class="muted">—</span>`)
+      + `</td></tr>`;
+  }
+
+  html += `</tbody></table>`;
+  }
+
+  // Grouped chronological list — the same cards the drawer renders, re-sorted by strike
+  if (tlView !== 'lanes') {
+  html += `<div class="tl-sec"${tlView === 'list' ? ' style="margin-top:0;border-top:none;padding-top:0"' : ''}><div class="tl-sec-h">Events by strike, in time order</div>`;
+  for (const K of strikes) {
+    const evs = byStrike[K].slice().sort((a, b) => a.ts - b.ts);
+    const isATM = K === atmNow;
+    html += `<div class="tl-grp"><div class="tl-grp-h${isATM ? ' atm' : ''}">`
+      + `<span>${K.toLocaleString('en-IN')}${isATM ? ' · ATM' : ''}</span>`
+      + `<small>${evs.length} event${evs.length === 1 ? '' : 's'} · ${evs[0].time.slice(0, 5)}–${evs[evs.length - 1].time.slice(0, 5)}</small></div>`
+      + evs.map(e => logEntryHTML(e, e.uid === tlSelUid, true)).join('')
+      + `</div>`;
+  }
+  html += `</div>`;
+  }
+
+  main.innerHTML = html;
+  renderTimelineDetail();
+}
+
+function tlSelect(uid) {
+  tlSelUid = (tlSelUid === uid) ? null : uid;
+  renderTimeline();
+}
+function tlStep(dir) {
+  const cur = alertLog.find(e => e.uid === tlSelUid);
+  if (!cur) return;
+  const sib = tlFiltered().filter(e => e.strike === cur.strike && e.side === cur.side).sort((a, b) => a.ts - b.ts);
+  const i = sib.findIndex(e => e.uid === tlSelUid);
+  const next = sib[i + dir];
+  if (next) { tlSelUid = next.uid; renderTimeline(); }
+}
+
+// Mini OI-vs-premium chart around the fire. Reads oiHistory, stores nothing.
+function tlSpark(e) {
+  const hist = oiHistory[e.strike];
+  if (!hist || hist.length < 3) return '';
+  // OI alerts are about a rolling window, so plot around the fire. Price-level
+  // alerts are about the whole session, so plot all of it — otherwise the open
+  // and the far extreme fall outside the view and the levels can't be drawn.
+  let pts;
+  if (tlIsPrice(e)) {
+    pts = hist;
+  } else {
+    const w = (e.cfg && e.cfg.windowMin ? e.cfg.windowMin : 4) * 60000;
+    const from = e.ts - w * 2.5, to = e.ts + w * 2.5;
+    pts = hist.filter(h => h.ts >= from && h.ts <= to);
+  }
+  if (pts.length < 3) return '';
+  const oiOf = h => e.side === 'CE' ? h.ceOI : h.peOI;
+  const ltpOf = h => e.side === 'CE' ? h.ceLTP : h.peLTP;
+  const t0 = pts[0].ts, t1 = pts[pts.length - 1].ts;
+  const tx = t => t1 === t0 ? 0 : ((t - t0) / (t1 - t0)) * 340;
+  const scale = (vals) => {
+    const mn = Math.min(...vals), mx = Math.max(...vals);
+    return v => mx === mn ? 28 : 50 - ((v - mn) / (mx - mn)) * 42;
+  };
+  const sOI = scale(pts.map(oiOf)), sLT = scale(pts.map(ltpOf));
+  const line = (f, s) => pts.map(h => `${tx(h.ts).toFixed(1)},${s(f(h)).toFixed(1)}`).join(' ');
+  const fx = tx(Math.min(Math.max(e.ts, t0), t1)).toFixed(1);
+  // For price-level events the session open/high/low are the whole point — draw them
+  let rules = '';
+  if (tlIsPrice(e) && e.open > 0) {
+    const lv = [[e.high, 'var(--green)'], [e.low, 'var(--red)'], [e.open, 'var(--text-muted)']];
+    for (const [v, col] of lv) {
+      const y = sLT(v);
+      if (y < -20 || y > 78) continue;   // level sits outside the plotted window
+      rules += `<line x1="0" y1="${y.toFixed(1)}" x2="340" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="1" stroke-dasharray="1 3" opacity=".7" vector-effect="non-scaling-stroke"/>`;
+    }
+  }
+  return `<svg class="tl-spark" viewBox="0 0 340 58" preserveAspectRatio="none" role="img" aria-label="Premium against open interest around the alert">
+    ${rules}
+    <polyline points="${line(oiOf, sOI)}" fill="none" stroke="var(--blue)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+    <polyline points="${line(ltpOf, sLT)}" fill="none" stroke="var(--green)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+    <line x1="${fx}" y1="0" x2="${fx}" y2="58" stroke="var(--red)" stroke-width="1" stroke-dasharray="2 2" vector-effect="non-scaling-stroke"/>
+  </svg>
+  <div style="display:flex;gap:.8rem;margin-top:.2rem;font-size:.66rem">
+    <span style="color:var(--blue)">OI</span><span style="color:var(--green)">premium</span><span style="color:var(--red)">fire</span>
+  </div>`;
+}
+
+function renderTimelineDetail() {
+  const panel = $('tl-side-panel');
+  const e = alertLog.find(x => x.uid === tlSelUid);
+  if (!e) {
+    panel.innerHTML = `<div class="tl-empty">Pick a marker to see the full alert.</div>`;
+    return;
+  }
+  const k = tlKind(e);
+  const sib = tlFiltered().filter(x => x.strike === e.strike && x.side === e.side).sort((a, b) => a.ts - b.ts);
+  const idx = sib.findIndex(x => x.uid === e.uid);
+  const gapMin = idx > 0 ? Math.round((e.ts - sib[0].ts) / 60000) : 0;
+  const live = tlLive(e);
+  const cfg = e.cfg || {};
+  const cur = resolveAlertCfg(e.instKey);
+  const same = AS_FIELDS.every(f => cfg[f] === cur[f]);
+  const step = e.atm && lastRows.length > 1 ? Math.abs(lastRows[1].strike - lastRows[0].strike) : 0;
+  const moneyDist = e.atm ? Math.round((e.strike - e.atm) / (step || 50)) : null;
+  const moneyness = moneyDist == null ? '—'
+    : moneyDist === 0 ? 'at the money'
+    : `${Math.abs(moneyDist)} strike${Math.abs(moneyDist) === 1 ? '' : 's'} ${((e.side === 'CE') === (moneyDist > 0)) ? 'OTM' : 'ITM'}`;
+
+  let h = `<div class="tl-d">`;
+  h += `<div class="tl-d-head ${k}">`
+    + `<div class="tl-d-top"><span>${e.side} ${e.strike.toLocaleString('en-IN')} · ${tlKindLabel(e).toUpperCase()}</span>`
+    + (e.action ? `<span class="le-act${e.action.startsWith('GO') ? ' go' : e.action.includes('BIAS') ? ' bias' : ''}">${e.action}</span>` : '')
+    + `</div>`
+    + `<div class="tl-d-meta">${e.time} · ${e.instrument}${e.expiry ? ' · ' + e.expiry : ''}</div>`
+    + `<div class="tl-d-seq">${idx + 1}${['th','st','nd','rd'][(idx + 1) % 10 > 3 || Math.floor((idx + 1) % 100 / 10) === 1 ? 0 : (idx + 1) % 10]} on this contract`
+    + (idx > 0 ? ` · ${gapMin} min after the first` : ' · first of the session') + `</div></div>`;
+
+  if (tlIsPrice(e)) {
+    const span = e.open > 0 ? (e.high - e.low) / e.open * 100 : 0;
+    h += `<div class="tl-blk"><div class="tl-blk-h">Session levels</div>`
+      + `<div class="tl-row"><span>Open <small style="color:var(--text-muted)">(first tick)</small></span><b>${e.open.toFixed(2)}</b></div>`
+      + `<div class="tl-row"><span>High</span><b style="color:var(--green)">${e.high.toFixed(2)}</b></div>`
+      + `<div class="tl-row"><span>Low</span><b style="color:var(--red)">${e.low.toFixed(2)}</b></div>`
+      + `<div class="tl-row"><span>At event</span><b>${e.ltp.toFixed(2)}</b></div>`
+      + `<div class="tl-row"><span>Range</span><b>${span.toFixed(1)}% of open</b></div>`;
+    if (e.type === 'break') {
+      h += `<div class="tl-row" style="border-top:1px solid var(--border);margin-top:.3rem;padding-top:.3rem">`
+        + `<span>Prior ${e.sub}</span><b>${e.prevLvl.toFixed(2)}</b></div>`
+        + `<div class="tl-row"><span>Broke by</span><b>${e.beyond.toFixed(2)}%</b></div>`;
+    }
+    h += `</div>`;
+
+    h += `<div class="tl-blk"><div class="tl-blk-h">Open interest at the event</div>`
+      + `<div class="tl-row"><span>${e.side} ${e.strike.toLocaleString('en-IN')} over window</span>`
+      + `<b style="color:${e.dOI < 0 ? 'var(--red)' : 'var(--green)'}">${e.dOI >= 0 ? '+' : ''}${e.dOI.toFixed(1)}%</b></div>`;
+    if (e.type === 'break') {
+      h += e.oiFalling
+        ? `<div class="tl-note ok">${e.sub === 'high' ? 'New high on falling OI — short covering is driving it' : 'New low on falling OI — longs unwinding'}</div>`
+        : `<div class="tl-note warn">${e.sub === 'high' ? 'New high on rising OI — writers selling into strength, more likely to stall' : 'New low on rising OI — fresh writing pressing it lower'}</div>`;
+      if (e.invalidatesOhl) h += `<div class="tl-note warn">Invalidates the earlier open = ${e.sub} read on this contract</div>`;
+    } else {
+      h += e.sub === 'low'
+        ? `<div class="tl-note ok">Premium never traded below its open — one-directional demand all session</div>`
+        : `<div class="tl-note warn">Premium never traded above its open — supply capped it from the first tick</div>`;
+    }
+    h += `</div>`;
+
+    const sp2 = tlSpark(e);
+    if (sp2) h += `<div class="tl-blk"><div class="tl-blk-h">Premium against OI, with session levels</div>${sp2}</div>`;
+  } else if (e.type === 'erosion') {
+    h += `<div class="tl-blk"><div class="tl-blk-h">Wall</div>`
+      + `<div class="tl-row"><span>Wall OI</span><b style="color:var(--red)">${e.dOI.toFixed(1)}%</b></div>`
+      + `<div class="tl-row"><span>Spot distance</span><b>${e.distStrikes} strike${e.distStrikes === 1 ? '' : 's'}</b></div></div>`;
+  } else {
+    h += `<div class="tl-blk"><div class="tl-blk-h">Premium</div><div class="tl-arc">`
+      + `<span class="a1">${(e.baseLtp || 0).toFixed(2)}</span><span style="color:var(--text-muted)">→</span>`
+      + `<span class="a2">${(e.ltp || 0).toFixed(2)}</span>`
+      + `<span style="color:var(--green);font-size:.75rem">+${e.dLTP.toFixed(1)}%</span></div>`;
+    if (live) h += `<div class="tl-row" style="border-top:1px solid var(--border);margin-top:.4rem;padding-top:.4rem"><span>Live now</span>`
+      + `<b>${live.ltp.toFixed(2)}` + (live.since == null ? '' :
+          ` <span style="color:${live.since > 0 ? 'var(--green)' : live.since < 0 ? 'var(--red)' : 'var(--text-muted)'}">${live.since > 0 ? '+' : ''}${live.since.toFixed(1)}% since fire</span>`)
+      + `</b></div>`;
+    else h += `<div class="tl-row" style="border-top:1px solid var(--border);margin-top:.4rem;padding-top:.4rem"><span>Live now</span><b style="color:var(--text-muted)">chain not loaded</b></div>`;
+    h += `</div>`;
+
+    h += `<div class="tl-blk"><div class="tl-blk-h">Open interest</div>`
+      + `<div class="tl-row"><span>${e.side} ${e.strike.toLocaleString('en-IN')}</span><b style="color:var(--red)">${e.dOI.toFixed(1)}%</b></div>`;
+    if (e.type === 'squeeze') {
+      h += `<div class="tl-row"><span>${e.side === 'CE' ? 'PE' : 'CE'} ${e.strike.toLocaleString('en-IN')}</span>`
+        + `<b style="color:${(e.oppOI || 0) > 0 ? 'var(--green)' : 'var(--text-muted)'}">${(e.oppOI || 0) > 0 ? '+' : ''}${(e.oppOI || 0).toFixed(1)}%</b></div>`
+        + (e.conf ? `<div class="tl-note ok">Confirmed — opposite side writing while this side covers</div>`
+                  : `<div class="tl-note warn">Unconfirmed — no opposite-side writing to back it</div>`);
+    }
+    if (e.type === 'building') {
+      h += e.status === 'upgraded' ? `<div class="tl-note ok">Upgraded — the OI leg completed and this fired as a squeeze</div>`
+         : e.status === 'expired' ? `<div class="tl-note warn">Expired — the OI leg never completed inside the window</div>`
+         : `<div class="tl-note warn">Still building at last check</div>`;
+    }
+    h += `</div>`;
+  }
+
+  if (!tlIsPrice(e)) {
+    const spark = tlSpark(e);
+    if (spark) h += `<div class="tl-blk"><div class="tl-blk-h">OI against premium, around the fire</div>${spark}</div>`;
+  }
+
+  h += `<div class="tl-blk"><div class="tl-blk-h">Position at fire</div>`
+    + `<div class="tl-row"><span>ATM</span><b>${e.atm ? e.atm.toLocaleString('en-IN') : '—'}</b></div>`
+    + `<div class="tl-row"><span>Moneyness</span><b>${moneyness}</b></div>`
+    + `<div class="tl-row"><span>PCR</span><b>${e.pcr ? e.pcr.toFixed(3) : '—'}</b></div>`
+    + (e.sqOff ? `<div class="tl-note warn">Fired after 15:15 — square-off risk</div>` : '')
+    + `</div>`;
+
+  if (cfg.windowMin) {
+    h += `<div class="tl-blk"><div class="tl-blk-h">Thresholds live at fire</div><div class="tl-chips">`
+      + [['window', cfg.windowMin + 'm', 'windowMin'], ['OI ≤ −', cfg.oiDropPct + '%', 'oiDropPct'],
+         ['LTP ≥ +', cfg.ltpRisePct + '%', 'ltpRisePct'], ['min ₹', cfg.minPremium, 'minPremium'],
+         ['ATM ±', cfg.atmRange, 'atmRange'], ['cooldown ', cfg.cooldownMin + 'm', 'cooldownMin']]
+        .map(([l, v, f]) => `<span class="tl-chip${cfg[f] !== cur[f] ? ' diff' : ''}">${l}${v}</span>`).join('')
+      + `</div><div style="font-size:.66rem;color:${same ? 'var(--text-muted)' : 'var(--amber)'};margin-top:.4rem">`
+      + (same ? 'Matches current settings' : 'Settings have changed since this fired — amber chips differ') + `</div></div>`;
+  }
+
+  h += `<div class="tl-nav">`
+    + `<button class="drawer-btn" onclick="tlStep(-1)"${idx <= 0 ? ' disabled style="opacity:.4"' : ''}>‹ Earlier</button>`
+    + `<span style="font-size:.7rem;color:var(--text-muted);font-family:var(--font-mono)">${idx + 1} of ${sib.length}</span>`
+    + `<button class="drawer-btn" onclick="tlStep(1)"${idx >= sib.length - 1 ? ' disabled style="opacity:.4"' : ''}>Later ›</button>`
+    + `</div>`;
+  h += `<button class="drawer-btn" style="width:100%;margin-top:.5rem" onclick="openOIChart(${e.strike})">Open full OI chart</button>`;
+  h += `</div>`;
+  panel.innerHTML = h;
+}
+
+function exportTimelineCSV() {
+  const rows = tlFiltered().slice().sort((a, b) => a.ts - b.ts);
+  if (!rows.length) { showErr('Nothing to export for this filter.'); return; }
+  const cols = ['time','instrument','expiry','strike','side','kind','status','dLTP','dOI','baseLtp','ltp','liveLtp','oppOI','confirmed','action','sessOpen','sessHigh','sessLow','prevLevel','brokeByPct','oiFalling','invalidatesOhl','atm','pcr','windowMin','oiDropPct','ltpRisePct'];
+  const esc = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
+  const body = rows.map(e => {
+    const live = tlLive(e), c = e.cfg || {};
+    return [e.time, e.instrument, e.expiry, e.strike, e.side, tlKindLabel(e), e.status || '',
+      e.dLTP == null ? '' : e.dLTP.toFixed(2), e.dOI == null ? '' : e.dOI.toFixed(2),
+      e.baseLtp == null ? '' : e.baseLtp.toFixed(2), e.ltp == null ? '' : e.ltp.toFixed(2),
+      live ? live.ltp.toFixed(2) : '', e.oppOI == null ? '' : e.oppOI.toFixed(2),
+      e.conf ? 'yes' : 'no', e.action || '',
+      e.open == null ? '' : e.open.toFixed(2), e.high == null ? '' : e.high.toFixed(2),
+      e.low == null ? '' : e.low.toFixed(2), e.prevLvl == null ? '' : e.prevLvl.toFixed(2),
+      e.beyond == null ? '' : e.beyond.toFixed(2),
+      e.type === 'break' ? (e.oiFalling ? 'yes' : 'no') : '', e.invalidatesOhl ? 'yes' : '',
+      e.atm || '', e.pcr ? e.pcr.toFixed(3) : '',
+      c.windowMin || '', c.oiDropPct || '', c.ltpRisePct || ''].map(esc).join(',');
+  });
+  const blob = new Blob([cols.join(',') + '\n' + body.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `alerts-${$('tl-inst').value}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 function setChannel(ch, on) {
   alertConfig.channels[ch] = on;
@@ -2513,6 +3427,7 @@ function startSimulation() {
   SIM.realOnly = !$('sim-synth').checked;
   $('config-overlay').classList.add('hidden');
   $('dashboard').style.display = 'block';
+  openTimeline();
   $('broker-badge').textContent = 'SIM';
   $('sim-bar').classList.add('active');
   $('topbar-instrument').value = inst;
@@ -2719,6 +3634,7 @@ document.addEventListener('keydown', e => {
 
     // Override poll to use mock data and start directly
     $('dashboard').style.display = 'block';
+    openTimeline();
     poll = async function() {
       if (paused) return;
       const { rows, expiryDate } = generateMockData();
@@ -2732,14 +3648,17 @@ document.addEventListener('keydown', e => {
 //  OI CHART POPUP
 // ══════════════════════════════════
 function openOIChart(strike, event) {
-  event.stopPropagation();
+  if (event) event.stopPropagation();
   const popup = $('oi-chart-popup');
   activeChartStrike = strike;
 
-  // Position popup near click, but keep within viewport
+  // Position popup near click, but keep within viewport.
+  // Called without an event (e.g. from the alert timeline) it centres instead.
   const rect = popup.getBoundingClientRect();
-  const x = Math.min(event.clientX - 100, window.innerWidth - 580);
-  const y = Math.min(event.clientY + 20, window.innerHeight - 440);
+  const cx = event ? event.clientX : window.innerWidth / 2 + 100;
+  const cy = event ? event.clientY : Math.max(10, window.innerHeight / 2 - 220);
+  const x = Math.min(cx - 100, window.innerWidth - 580);
+  const y = Math.min(cy + 20, window.innerHeight - 440);
   popup.style.left = Math.max(10, x) + 'px';
   popup.style.top = Math.max(10, y) + 'px';
   popup.style.display = 'block';
@@ -2969,6 +3888,9 @@ document.addEventListener('click', function(e) {
 
   document.addEventListener('touchend', function() { isDragging = false; });
 })();
+
+// ── Alert timeline dock: restore height, wire the resize grip ──
+tlInitDock();
 </script>
 </body>
 </html>
